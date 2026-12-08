@@ -1,0 +1,203 @@
+{
+  "architecture": "MathSymbolCNN (3-stage Residual ConvNet + Quadrant Pooling)",
+  "parameters": 399955,
+  "device": "NVIDIA GeForce RTX 5060 Laptop GPU",
+  "classes": [
+    "0",
+    "1",
+    "2",
+    "3",
+    "4",
+    "5",
+    "6",
+    "7",
+    "8",
+    "9",
+    "add",
+    "sub",
+    "mul",
+    "div",
+    "lparen",
+    "rparen",
+    "eq",
+    "x",
+    "y"
+  ],
+  "train_samples": 102600,
+  "val_samples": 11400,
+  "test_samples": 15400,
+  "user_samples_used": 0,
+  "epochs": 16,
+  "train_seconds": 228.61,
+  "best_val_acc": 0.99728,
+  "test_loss": 0.3381,
+  "test_acc": 0.99812,
+  "per_class_acc": {
+    "0": 1.0,
+    "1": 0.9991,
+    "2": 0.9961,
+    "3": 0.999,
+    "4": 0.999,
+    "5": 0.9944,
+    "6": 0.9969,
+    "7": 0.9951,
+    "8": 0.9979,
+    "9": 0.9941,
+    "add": 1.0,
+    "sub": 1.0,
+    "mul": 1.0,
+    "div": 0.9983,
+    "lparen": 1.0,
+    "rparen": 1.0,
+    "eq": 1.0,
+    "x": 1.0,
+    "y": 1.0
+  },
+  "history": [
+    {
+      "epoch": 1,
+      "train_loss": 0.5395,
+      "train_acc": 0.95451,
+      "val_loss": 0.3789,
+      "val_acc": 0.99158,
+      "lr": 0.001486,
+      "seconds": 28.91
+    },
+    {
+      "epoch": 2,
+      "train_loss": 0.3981,
+      "train_acc": 0.98962,
+      "val_loss": 0.3595,
+      "val_acc": 0.99465,
+      "lr": 0.001443,
+      "seconds": 13.58
+    },
+    {
+      "epoch": 3,
+      "train_loss": 0.3817,
+      "train_acc": 0.99296,
+      "val_loss": 0.3576,
+      "val_acc": 0.99421,
+      "lr": 0.001374,
+      "seconds": 13.58
+    },
+    {
+      "epoch": 4,
+      "train_loss": 0.3743,
+      "train_acc": 0.99407,
+      "val_loss": 0.3525,
+      "val_acc": 0.99614,
+      "lr": 0.001282,
+      "seconds": 13.46
+    },
+    {
+      "epoch": 5,
+      "train_loss": 0.3701,
+      "train_acc": 0.99475,
+      "val_loss": 0.3506,
+      "val_acc": 0.99561,
+      "lr": 0.001169,
+      "seconds": 13.12
+    },
+    {
+      "epoch": 6,
+      "train_loss": 0.3668,
+      "train_acc": 0.99524,
+      "val_loss": 0.3481,
+      "val_acc": 0.99553,
+      "lr": 0.00104,
+      "seconds": 13.84
+    },
+    {
+      "epoch": 7,
+      "train_loss": 0.3628,
+      "train_acc": 0.99579,
+      "val_loss": 0.3466,
+      "val_acc": 0.9964,
+      "lr": 0.0009,
+      "seconds": 13.73
+    },
+    {
+      "epoch": 8,
+      "train_loss": 0.3608,
+      "train_acc": 0.99615,
+      "val_loss": 0.3457,
+      "val_acc": 0.99667,
+      "lr": 0.000755,
+      "seconds": 13.79
+    },
+    {
+      "epoch": 9,
+      "train_loss": 0.358,
+      "train_acc": 0.9968,
+      "val_loss": 0.3442,
+      "val_acc": 0.99614,
+      "lr": 0.00061,
+      "seconds": 13.31
+    },
+    {
+      "epoch": 10,
+      "train_loss": 0.3566,
+      "train_acc": 0.9969,
+      "val_loss": 0.3431,
+      "val_acc": 0.99702,
+      "lr": 0.00047,
+      "seconds": 13.12
+    },
+    {
+      "epoch": 11,
+      "train_loss": 0.3541,
+      "train_acc": 0.99738,
+      "val_loss": 0.3428,
+      "val_acc": 0.99702,
+      "lr": 0.000341,
+      "seconds": 12.97
+    },
+    {
+      "epoch": 12,
+      "train_loss": 0.3529,
+      "train_acc": 0.99757,
+      "val_loss": 0.3413,
+      "val_acc": 0.99711,
+      "lr": 0.000228,
+      "seconds": 13.03
+    },
+    {
+      "epoch": 13,
+      "train_loss": 0.3517,
+      "train_acc": 0.99783,
+      "val_loss": 0.3404,
+      "val_acc": 0.99702,
+      "lr": 0.000136,
+      "seconds": 13.08
+    },
+    {
+      "epoch": 14,
+      "train_loss": 0.3506,
+      "train_acc": 0.998,
+      "val_loss": 0.3406,
+      "val_acc": 0.99693,
+      "lr": 6.7e-05,
+      "seconds": 12.95
+    },
+    {
+      "epoch": 15,
+      "train_loss": 0.35,
+      "train_acc": 0.99796,
+      "val_loss": 0.3403,
+      "val_acc": 0.99719,
+      "lr": 2.4e-05,
+      "seconds": 13.09
+    },
+    {
+      "epoch": 16,
+      "train_loss": 0.3495,
+      "train_acc": 0.9982,
+      "val_loss": 0.3401,
+      "val_acc": 0.99728,
+      "lr": 1e-05,
+      "seconds": 12.97
+    }
+  ],
+  "finetuned_runs": 0
+}

@@ -1,0 +1,17 @@
+# Virtual environments & Python caches
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Regenerable raw/cached datasets (~65 MB; run `python -m ml.dataset` to rebuild)
+data/mnist/
+data/*.npz
+
+# Personal handwriting feedback samples
+data/user_samples/
+
+# Temporary / OS files
+*.tmp
+.DS_Store
+Thumbs.db

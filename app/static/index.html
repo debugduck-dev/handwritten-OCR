@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>InkMath — Stage 1.5 Handwritten Math CNN</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 19h16" />
+            <path d="M5 15c2.2-6.5 4.8-9.5 7.5-9.5 2.4 0 2.5 5 5 5 1.1 0 1.8-.8 2.5-2" />
+            <circle cx="19" cy="6" r="1.5" fill="currentColor" stroke="none" />
+          </svg>
+        </span>
+        <span class="brand-name">InkMath</span>
+        <span class="brand-sep" aria-hidden="true">/</span>
+        <span class="brand-stage">Stage 1.5 CNN</span>
+      </div>
+
+      <nav class="mode-tabs" role="tablist" aria-label="Workspace views">
+        <button id="tab-scratchpad" class="tab-btn active" role="tab" aria-selected="true" data-view="scratchpad">
+          Scratchpad
+        </button>
+        <button id="tab-lab" class="tab-btn" role="tab" aria-selected="false" data-view="lab">
+          Model Lab
+        </button>
+      </nav>
+
+      <div class="status-cluster" id="model-status">
+        <span class="status-dot" id="status-dot"></span>
+        <span id="status-text" class="mono">Loading model…</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="shell">
+    <!-- ==================== SCRATCHPAD VIEW ==================== -->
+    <section id="view-scratchpad" class="view active" aria-labelledby="tab-scratchpad">
+      <div class="pad-toolbar">
+        <div class="tool-group">
+          <button id="btn-undo" class="btn btn-subtle" title="Undo last stroke (Ctrl+Z)" disabled>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
+            Undo
+          </button>
+          <button id="btn-clear" class="btn btn-subtle" title="Clear canvas (Esc)">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>
+            Clear
+          </button>
+          <label class="stroke-control" title="Pen stroke width">
+            <span>Pen</span>
+            <input id="pen-width" type="range" min="4" max="16" value="8" />
+            <span id="pen-width-val" class="mono">8px</span>
+          </label>
+          <label class="toggle-control" title="Show OpenCV segmentation bounding boxes on canvas">
+            <input id="toggle-boxes" type="checkbox" checked />
+            <span>Boxes</span>
+          </label>
+        </div>
+
+        <div class="tool-group">
+          <input id="photo-input" type="file" accept="image/*" hidden />
+          <button id="btn-upload" class="btn btn-subtle" title="Upload a photo of handwritten math">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            Upload Photo
+          </button>
+          <button id="btn-recognize" class="btn btn-primary" title="Segment, classify, and solve (Enter)">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+            Recognize &amp; Solve
+          </button>
+        </div>
+      </div>
+
+      <div class="canvas-stage" id="canvas-stage">
+        <canvas id="draw-canvas" aria-label="Handwritten math drawing canvas"></canvas>
+        <canvas id="overlay-canvas" aria-hidden="true"></canvas>
+        <div class="canvas-placeholder" id="canvas-placeholder">
+          <p class="placeholder-main">Draw an equation here — try <span class="mono">14 + 28</span>, <span class="mono">18 ÷ 3</span>, or <span class="mono">2x + 5 = 13</span></p>
+          <p class="placeholder-sub">Supported symbols: <span class="mono">0–9  +  -  ×  ÷  (  )  =  x  y</span> &nbsp;·&nbsp; Supports exponents (<span class="mono">x²</span>), multi-line steps, or photo uploads.</p>
+        </div>
+        <div class="photo-banner" id="photo-banner" hidden>
+          <span>Drag on photo to crop</span>
+          <button id="btn-reset-crop" class="link-btn" hidden>Reset crop</button>
+          <button id="btn-clear-photo" class="link-btn">Return to drawing pad</button>
+        </div>
+      </div>
+
+      <!-- Recognition & SymPy Result Bar -->
+      <section class="result-bar" id="result-bar" aria-live="polite">
+        <div class="result-col">
+          <div class="field-label">Recognized Expression</div>
+          <div class="expr-display mono" id="expr-display">—</div>
+        </div>
+        <div class="result-divider" aria-hidden="true"></div>
+        <div class="result-col result-col-answer">
+          <div class="field-label" id="answer-label">SymPy Result</div>
+          <div class="answer-row">
+            <span class="answer-display mono" id="answer-display">—</span>
+            <span class="decimal-badge mono" id="decimal-badge" hidden></span>
+          </div>
+        </div>
+        <div class="result-meta mono" id="inference-meta"></div>
+      </section>
+
+      <div class="notice-strip" id="notice-strip" hidden></div>
+
+      <!-- CNN Pipeline Inspector + Human-in-the-loop Active Learning -->
+      <section class="inspector-section" id="inspector-section">
+        <div class="section-head">
+          <div>
+            <h2>Inside the CNN — Symbol Pipeline &amp; Corrections</h2>
+            <p class="section-desc">
+              Each tile shows the exact <span class="mono">32×32</span> tensor fed into <span class="mono">MathSymbolCNN</span> and its top-3 softmax probabilities. Fix any misread label below to re-solve instantly and teach the model your handwriting.
+            </p>
+          </div>
+          <div class="feedback-actions">
+            <button id="btn-save-feedback" class="btn btn-subtle" disabled>
+              Save to My Handwriting
+            </button>
+            <button id="btn-finetune" class="btn btn-accent" disabled>
+              Fine-tune CNN (<span id="saved-count-btn" class="mono">0</span>)
+            </button>
+          </div>
+        </div>
+
+        <div id="symbol-grid" class="symbol-grid">
+          <div class="empty-inspector">
+            Draw an expression and press <strong>Recognize &amp; Solve</strong> (or <kbd>Enter</kbd>) to inspect every segmented crop, CNN confidence score, and correction control.
+          </div>
+        </div>
+      </section>
+    </section>
+
+    <!-- ==================== MODEL LAB VIEW ==================== -->
+    <section id="view-lab" class="view" aria-labelledby="tab-lab" hidden>
+      <div class="lab-header">
+        <div>
+          <h1>Model Lab &amp; Training Diagnostics</h1>
+          <p class="section-desc">
+            Inspect how <span class="mono">MathSymbolCNN</span> was trained from scratch on your RTX 5060, where it excels or confuses symbols, and how fine-tuning adapts it to your own handwriting.
+          </p>
+        </div>
+        <button id="btn-finetune-lab" class="btn btn-accent" disabled>
+          Fine-tune on My Handwriting (<span id="saved-count-lab" class="mono">0</span>)
+        </button>
+      </div>
+
+      <div class="stats-table-wrap">
+        <dl class="spec-grid" id="model-specs">
+          <div class="spec-item"><dt>Architecture</dt><dd id="spec-arch">—</dd></div>
+          <div class="spec-item"><dt>Trainable Parameters</dt><dd id="spec-params" class="mono">—</dd></div>
+          <div class="spec-item"><dt>Test Accuracy</dt><dd id="spec-test-acc" class="mono">—</dd></div>
+          <div class="spec-item"><dt>Best Val Accuracy</dt><dd id="spec-val-acc" class="mono">—</dd></div>
+          <div class="spec-item"><dt>Training Device</dt><dd id="spec-device" class="mono">—</dd></div>
+          <div class="spec-item"><dt>Dataset Split</dt><dd id="spec-split" class="mono">—</dd></div>
+          <div class="spec-item"><dt>Saved User Samples</dt><dd id="spec-user-samples" class="mono">0</dd></div>
+          <div class="spec-item"><dt>Fine-tune Runs</dt><dd id="spec-finetunes" class="mono">0</dd></div>
+        </dl>
+      </div>
+
+      <div id="finetune-report" class="notice-strip" hidden></div>
+
+      <div class="lab-block">
+        <h2>Per-Class Test Accuracy (19 Symbols)</h2>
+        <p class="section-desc">Each bar shows accuracy on untouched test images. Watch for classes that share visual traits (like <span class="mono">1</span> vs <span class="mono">(</span>, or <span class="mono">×</span> vs <span class="mono">x</span>).</p>
+        <div id="per-class-bars" class="per-class-bars"></div>
+      </div>
+
+      <div class="artifacts-layout">
+        <figure class="artifact-panel">
+          <figcaption>
+            <h3>Learning Curves (Loss &amp; Accuracy)</h3>
+            <p>Both train and validation accuracy rising together without a huge gap confirms the CNN is generalizing instead of memorizing.</p>
+          </figcaption>
+          <img id="img-curves" src="/artifacts/training_curves.png" alt="Training and validation loss and accuracy curves" />
+        </figure>
+
+        <figure class="artifact-panel">
+          <figcaption>
+            <h3>Test-Set Confusion Matrix</h3>
+            <p>Diagonal cells are correct predictions; off-diagonal numbers pinpoint exact pairs the CNN confused.</p>
+          </figcaption>
+          <img id="img-confusion" src="/artifacts/confusion_matrix.png" alt="Confusion matrix across 19 handwritten math classes" />
+        </figure>
+      </div>
+
+      <figure class="artifact-panel artifact-wide">
+        <figcaption>
+          <h3>Training Data Preview (Normalized 32×32 Input Tiles)</h3>
+          <p>Real MNIST digits (0–9) paired with Bezier stroke-synthesized operators, all passed through the same aspect-preserving normalizer as live drawings.</p>
+        </figcaption>
+        <img id="img-samples" src="/artifacts/sample_grid.png" alt="Grid of normalized 32x32 training samples across all 19 classes" />
+      </figure>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
