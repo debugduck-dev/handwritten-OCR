@@ -129,9 +129,9 @@ def _synth_tight_glyph(tok: str, rng: np.random.Generator) -> np.ndarray:
     if tok == "+":
         hw = rng.uniform(18, 28)
         hh = rng.uniform(18, 28)
-        _draw_hand_stroke(canvas, (c - hw, c + rng.uniform(-2, 2)), (c + hw, c + rng.uniform(-2, 2)), rng, thickness, 0.07)
-        _draw_hand_stroke(canvas, (c + rng.uniform(-2, 2), c - hh), (c + rng.uniform(-2, 2), c + hh), rng, thickness, 0.07)
-        canvas = _apply_mild_jitter(canvas, rng, 10.0)
+        _draw_hand_stroke(canvas, (c - hw, c + rng.uniform(-3, 3)), (c + hw, c + rng.uniform(-3, 3)), rng, thickness, 0.08)
+        _draw_hand_stroke(canvas, (c + rng.uniform(-4, 4), c - hh), (c + rng.uniform(-4, 4), c + hh), rng, thickness, 0.08)
+        canvas = _apply_mild_jitter(canvas, rng, 13.0)
 
     elif tok == "-":
         hw = rng.uniform(14, 28)
@@ -735,7 +735,7 @@ def _render_power(base: RenderedBox, exp: RenderedBox, scale: float, rng: np.ran
 def _render_frac(num: RenderedBox, den: RenderedBox, scale: float, rng: np.random.Generator) -> RenderedBox:
     pad_bar = max(4, int(round(rng.uniform(5.0, 10.0) * scale)))
     bar_w = max(num.w, den.w) + 2 * pad_bar
-    v_gap = max(2, int(round(rng.uniform(2.5, 8.0) * scale)))
+    v_gap = max(0, int(round(rng.uniform(0.0, 5.0) * scale)))
     bar_thick = max(2, int(round(rng.uniform(2.2, 3.8) * scale)))
     bar_box_h = bar_thick + 6
 
@@ -1090,36 +1090,38 @@ def sample_expression_ast(rng: np.random.Generator) -> tuple[Any, str]:
     v = _ast_var(rng, ("x", "y", "z"))
     trig = str(rng.choice([r"\sin", r"\cos", r"\tan"]))
     if mode == 0:
-        # Definite trig or polynomial integral: \int_{0}^{\pi} \sin x dx, \int_{0}^{2} (3x^{2}+1) dx
+        # Definite trig or polynomial integral: \int_{0}^{\pi} \sin x dx, \int^{\pi/4} (3x^{2}+1)
         upper = r"\pi" if rng.random() < 0.4 else (
             ("frac", r"\pi", str(int(rng.choice([2, 3, 4])))) if rng.random() < 0.5 else _ast_num(rng, 2, 6)
         )
-        lower = "0" if rng.random() < 0.75 else "1"
+        lower = ("0" if rng.random() < 0.75 else "1") if rng.random() < 0.75 else None
         if rng.random() < 0.5:
             body = ("seq", [_ast_num(rng, 2, 5), trig, _ast_num(rng, 2, 4), v]) if rng.random() < 0.5 else ("seq", [trig, v])
         else:
             body = ("paren", ("seq", [_ast_num(rng, 2, 6), ("pow", v, "2"), "+", _ast_num(rng, 1, 5)]))
-        diff = v if rng.random() < 0.85 else None
+        diff = v if rng.random() < 0.65 else None
         return ("int", lower, upper, body, diff), cat
 
     if mode == 1:
-        # Composite trig + rational integral like user's photo! \int^{\frac{\pi}{4}}(2\cos 2x + \frac{6x}{3x^{2}+1})dx
-        low = "0" if rng.random() < 0.65 else None
+        # Composite trig + rational integral like user's photo! \int^{\frac{\pi}{4}}(2\cos 2x + \frac{6x}{3x^{2}+1})
+        low = "0" if rng.random() < 0.45 else None
         up = ("frac", r"\pi", str(int(rng.choice([2, 3, 4, 6]))))
         c1, k1 = _ast_num(rng, 2, 5), _ast_num(rng, 2, 4)
         c2, c3 = _ast_num(rng, 2, 8), _ast_num(rng, 2, 5)
+        op_mid = str(rng.choice(["+", "-"]))
         frac_part = ("frac", ("seq", [c2, v]), ("seq", [c3, ("pow", v, "2"), "+", _ast_num(rng, 1, 4)]))
-        body = ("paren", ("seq", [c1, str(rng.choice([r"\cos", r"\sin"])), k1, v, "+", frac_part]))
-        diff = v if rng.random() < 0.70 else None
+        body = ("paren", ("seq", [c1, str(rng.choice([r"\cos", r"\sin"])), k1, v, op_mid, frac_part]))
+        diff = v if rng.random() < 0.50 else None
         return ("int", low, up, body, diff), cat
 
     if mode == 2:
-        # Indefinite rational or ln integral: \int \frac{1}{x} dx, \int \ln x dx
+        # Indefinite rational or ln integral: \int \frac{1}{x} dx, \int \ln(x+1)
         if rng.random() < 0.6:
             body = ("frac", _ast_num(rng, 1, 6), ("seq", [_ast_num(rng, 2, 5), ("pow", v, "2"), "+", "1"]))
         else:
             body = ("seq", [r"\ln", ("paren", ("seq", [v, "+", _ast_num(rng, 1, 5)]))])
-        return ("int", None, None, body, v), cat
+        diff = v if rng.random() < 0.70 else None
+        return ("int", None, None, body, diff), cat
 
     if mode == 3:
         # Integral with infinity limit: \int_{1}^{\infty} \frac{1}{x^{2}} dx
@@ -1149,9 +1151,9 @@ def _augment_expression_img(img: np.ndarray, rng: np.random.Generator) -> np.nda
     h, w = img.shape
     out = img.copy()
 
-    # 1. Mild rotation (+/-6 deg) + shear (+/-0.07)
-    angle = float(rng.uniform(-6.0, 6.0))
-    shear = float(rng.uniform(-0.07, 0.07))
+    # 1. Mild rotation (+/-8 deg) + shear (+/-0.10)
+    angle = float(rng.uniform(-8.0, 8.0))
+    shear = float(rng.uniform(-0.10, 0.10))
     pad_y, pad_x = 10, 16
     padded = cv2.copyMakeBorder(out, pad_y, pad_y, pad_x, pad_x, cv2.BORDER_CONSTANT, value=0)
     ph, pw = padded.shape
@@ -1175,14 +1177,37 @@ def _augment_expression_img(img: np.ndarray, rng: np.random.Generator) -> np.nda
         dy = cv2.GaussianBlur(rng.normal(0.0, 1.0, (ph, pw)).astype(np.float32), (9, 9), 2.5) * rng.uniform(1.0, 2.2)
         out = cv2.remap(out, gx + dx, gy + dy, interpolation=cv2.INTER_LINEAR, borderValue=0)
 
-    # 4. Tiny pen ink-skip hole (15% chance)
-    if rng.random() < 0.15:
+    # 4. Pen ink-skip / broken strokes (22% chance, 1-3 tiny holes)
+    if rng.random() < 0.22:
         ys, xs = np.where(out > 60)
         if len(xs) > 30:
-            pick = int(rng.integers(0, len(xs)))
-            cv2.circle(out, (int(xs[pick]), int(ys[pick])), int(rng.integers(1, 3)), 0, thickness=-1)
+            n_holes = int(rng.integers(1, 4))
+            for _ in range(n_holes):
+                pick = int(rng.integers(0, len(xs)))
+                cv2.circle(out, (int(xs[pick]), int(ys[pick])), int(rng.integers(1, 4)), 0, thickness=-1)
 
-    # 5. Subtle anti-aliasing / camera blur (25% chance)
+    # 5. Stray notebook underline / pencil smudge beneath lower third of expression (18% chance)
+    if rng.random() < 0.18:
+        ys_u, xs_u = np.where(out > 60)
+        if len(xs_u) > 40:
+            xmin, xmax = int(xs_u.min()), int(xs_u.max())
+            ymin, ymax = int(ys_u.min()), int(ys_u.max())
+            span_w = max(12, xmax - xmin)
+            ux0 = float(rng.integers(xmin, max(xmin + 1, xmax - min(span_w, 16))))
+            uw = float(rng.uniform(14.0, min(55.0, float(span_w))))
+            ux1 = min(float(pw - 3), ux0 + uw)
+            uy = float(min(ph - 3, rng.uniform(ymin + 0.68 * (ymax - ymin), ymax + 3.0)))
+            _draw_hand_stroke(
+                out,
+                (ux0, uy + rng.uniform(-2.0, 2.0)),
+                (ux1, uy + rng.uniform(-3.0, 2.0)),
+                rng,
+                thickness=int(rng.integers(2, 5)),
+                bend=0.05,
+                tremor=0.5,
+            )
+
+    # 6. Subtle anti-aliasing / camera blur (25% chance)
     if rng.random() < 0.25:
         out = cv2.GaussianBlur(out, (3, 3), float(rng.uniform(0.3, 0.75)))
 

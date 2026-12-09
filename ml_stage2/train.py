@@ -22,14 +22,17 @@ import matplotlib
 import numpy as np
 import torch
 import torch.nn as nn
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, Dataset
 
 from ml.train import CHECKPOINT_DIR
+from ml_stage2.crohme_data import build_or_load_crohme
 from ml_stage2.model import Math2DTransformer
+from ml_stage2.preprocess_2d import image_2d_to_tensor, normalize_2d_expression
 from ml_stage2.synth_2d import (
     CATEGORIES,
     Stage2FixedDataset,
     Stage2TrainDataset,
+    _augment_expression_img,
     build_glyph_banks,
     build_or_load_val_test,
 )
@@ -202,7 +205,9 @@ def evaluate_test_beam(
     records: list[dict] = []
     exact_hits = 0
     sym_hits = 0
-    cat_stats: dict[str, dict[str, int]] = {c: {"total": 0, "exact": 0, "sym": 0} for c in CATEGORIES}
+    unique_cats = [str(c) for c in dict.fromkeys(test_ds.categories.tolist())]
+    cat_order = [c for c in CATEGORIES if c in unique_cats] + [c for c in unique_cats if c not in CATEGORIES]
+    cat_stats: dict[str, dict[str, int]] = {c: {"total": 0, "exact": 0, "sym": 0} for c in cat_order}
 
     for i in range(len(test_ds)):
         img_t, gt_t = test_ds[i]
@@ -252,6 +257,41 @@ def evaluate_test_beam(
     return summary, records
 
 
+class MixedStage2TrainDataset(Dataset):
+    """Mixes real human CROHME 2D expressions with on-the-fly synthetic math expressions."""
+
+    def __init__(
+        self,
+        synth_ds: Stage2TrainDataset,
+        crohme_imgs: np.ndarray,
+        crohme_ids: np.ndarray,
+        crohme_ratio: float = 0.35,
+        seed: int = 100,
+    ):
+        self.synth_ds = synth_ds
+        self.crohme_imgs = crohme_imgs
+        self.crohme_ids = crohme_ids
+        self.crohme_ratio = float(crohme_ratio) if len(crohme_imgs) > 0 else 0.0
+        self.base_seed = seed
+        self._epoch = 0
+
+    def set_epoch(self, epoch: int) -> None:
+        self._epoch = epoch
+        self.synth_ds.set_epoch(epoch)
+
+    def __len__(self) -> int:
+        return len(self.synth_ds)
+
+    def __getitem__(self, idx: int) -> tuple[torch.Tensor, torch.Tensor]:
+        rng = np.random.default_rng(self.base_seed + self._epoch * 2_000_003 + idx)
+        if self.crohme_ratio > 0.0 and rng.random() < self.crohme_ratio:
+            ci = int(rng.integers(0, len(self.crohme_imgs)))
+            aug = _augment_expression_img(self.crohme_imgs[ci], rng)
+            norm = normalize_2d_expression(aug, pad=6, rng=rng)
+            return image_2d_to_tensor(norm), torch.from_numpy(self.crohme_ids[ci].astype(np.int64))
+        return self.synth_ds[idx]
+
+
 def train_stage2(
     epochs: int = 20,
     epoch_size: int = 14000,
@@ -262,6 +302,8 @@ def train_stage2(
     beam_width: int = 4,
     grid_width: int = 48,
     resume_path: str | None = None,
+    use_crohme: bool = False,
+    crohme_ratio: float = 0.35,
     seed: int = 42,
 ) -> dict:
     torch.manual_seed(seed)
@@ -275,8 +317,24 @@ def train_stage2(
     print(f"[stage2 train] Device: {device} ({device_name})")
 
     bank = build_glyph_banks(seed=42)
-    train_ds = Stage2TrainDataset(bank, epoch_size=epoch_size, seed=100)
+    synth_train_ds = Stage2TrainDataset(bank, epoch_size=epoch_size, seed=100)
     val_ds, test_ds = build_or_load_val_test(bank)
+
+    crohme_test_ds: Stage2FixedDataset | None = None
+    crohme_train_count = 0
+    if use_crohme:
+        crohme_imgs, crohme_ids, crohme_test_ds = build_or_load_crohme()
+        crohme_train_count = int(len(crohme_imgs))
+        train_ds: Dataset = MixedStage2TrainDataset(
+            synth_train_ds, crohme_imgs, crohme_ids, crohme_ratio=crohme_ratio, seed=seed + 500
+        )
+        print(
+            f"[stage2 train] Real+Synthetic mix enabled: crohme_ratio={crohme_ratio:.2f} "
+            f"(CROHME train={crohme_train_count}, held-out test={len(crohme_test_ds)})",
+            flush=True,
+        )
+    else:
+        train_ds = synth_train_ds
 
     dl_kwargs = {
         "batch_size": batch_size,
@@ -433,6 +491,9 @@ def train_stage2(
         "grid_width": grid_width,
         "visual_tokens": 12 * grid_width,
         "epoch_samples": epoch_size,
+        "use_crohme": use_crohme,
+        "crohme_ratio": crohme_ratio if use_crohme else 0.0,
+        "crohme_train_samples": crohme_train_count,
         "val_samples": len(val_ds),
         "test_samples": len(test_ds),
         "epochs": epochs,
@@ -444,6 +505,26 @@ def train_stage2(
         **test_summary,
         "history": history,
     }
+
+    if crohme_test_ds is not None and len(crohme_test_ds) > 0:
+        t_cr = time.perf_counter()
+        cr_summary, _ = evaluate_test_beam(model, crohme_test_ds, criterion, device, beam_width=beam_width)
+        cr_sec = time.perf_counter() - t_cr
+        metrics["crohme_test_samples"] = len(crohme_test_ds)
+        metrics["crohme_test_token_acc"] = cr_summary["test_token_acc"]
+        metrics["crohme_test_expr_rate"] = cr_summary["test_expr_rate"]
+        metrics["crohme_test_symbolic_acc"] = cr_summary["test_symbolic_acc"]
+        metrics["crohme_per_split"] = cr_summary["per_category"]
+        metrics["crohme_eval_seconds"] = round(cr_sec, 1)
+        print(
+            f"[stage2 done] Held-out CROHME ({len(crohme_test_ds)} real expressions): "
+            f"Token Acc={cr_summary['test_token_acc']*100:.2f}% | "
+            f"ExpRate={cr_summary['test_expr_rate']*100:.2f}% | "
+            f"Symbolic={cr_summary['test_symbolic_acc']*100:.2f}% | "
+            f"per_split={json.dumps(cr_summary['per_category'])}",
+            flush=True,
+        )
+
     STAGE2_METRICS_PATH.write_text(json.dumps(metrics, indent=2), encoding="utf-8")
 
     print(
@@ -467,6 +548,8 @@ if __name__ == "__main__":
     parser.add_argument("--beam-width", type=int, default=4)
     parser.add_argument("--grid-width", type=int, default=48, choices=[24, 48])
     parser.add_argument("--resume", type=str, default=None)
+    parser.add_argument("--use-crohme", action="store_true")
+    parser.add_argument("--crohme-ratio", type=float, default=0.35)
     args = parser.parse_args()
 
     train_stage2(
@@ -479,4 +562,6 @@ if __name__ == "__main__":
         beam_width=args.beam_width,
         grid_width=args.grid_width,
         resume_path=args.resume,
+        use_crohme=args.use_crohme,
+        crohme_ratio=args.crohme_ratio,
     )
