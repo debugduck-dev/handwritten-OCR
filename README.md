@@ -4,16 +4,16 @@ An end-to-end handwritten math recognition and algebra solver built from scratch
 
 ## Dual-Engine Recognition Architecture
 
-### Stage 2 — End-to-End 2D Vision-to-LaTeX Encoder-Decoder (Default)
-* **Architecture (`Math2DTransformer`, 4,012,544 params):**
+### Stage 2.2 — End-to-End 2D Vision-to-LaTeX Encoder-Decoder (Default)
+* **Architecture (`Math2DTransformer`, 4,013,570 params):**
   * **Encoder:** Stride-2 stem + 3-stage Residual CNN with Squeeze-and-Excitation (`SEBlock`) mapping `(1, 96, 384)` normalized expressions into a **`12×24` (`288` visual tokens)** feature map preserving vertical structure for stacked fractions and superscripts.
   * **2D Sinusoidal Positional Encoding:** Half of `d_model=256` encodes row (`y`), half encodes column (`x`), letting cross-attention distinguish numerator vs. denominator and base vs. exponent.
-  * **Decoder:** 3-layer causal Transformer Decoder (`nhead=8, ffn=768`) generating canonical 32-token LaTeX (`0–9`, `a, b, c, x, y, \pi`, `+`, `-`, `\times`, `\div`, `=`, `(`, `)`, `.`, `\frac`, `\sqrt`, `^`, `{`, `}`) with **Beam Search (`beam_width=4`)**.
+  * **Decoder:** 3-layer causal Transformer Decoder (`nhead=8, ffn=768`) generating canonical **34-token LaTeX** (`0–9`, `a, b, c, x, y, z, \pi`, `+`, `-`, `\times`, `\cdot`, `\div`, `=`, `(`, `)`, `.`, `\frac`, `\sqrt`, `^`, `{`, `}`) with **Beam Search (`beam_width=4`)**, trained on compositional expressions including European crossed `7`/`z` and pencil-contrast photo extraction (`adaptive_c=10`).
 * **Leak-Free Benchmark (1,000 Unseen Held-Out 2D Expressions, RTX 5060 `bfloat16`):**
-  * **Test Token Accuracy:** `99.78%`
-  * **Held-Out Exact ExpRate (`beam=4`):** **`97.90%`** (`combined_2d: 100.0%`, `sqrt: 99.49%`, `polynomial_power: 98.57%`, `linear_eq: 98.20%`, `fraction: 98.06%`, `arithmetic: 92.65%`)
-  * **SymPy Symbolic Equivalence Accuracy:** **`97.90%`**
-* **Zero-Dependency LaTeX → SymPy Solver (`pipeline/latex_solver.py`):** Solves fractional equations (`\frac{x+3}{2}=5 → x = 7`), radical equations (`\sqrt{x+4}=3 → x = 5`), evaluates `\pi` & fractions, factors polynomials (`12x^{2}y - 18xy^{2} → 6xy(2x - 3y)`), and live-solves inline LaTeX edits in the browser with **KaTeX** rendering.
+  * **Test Token Accuracy:** `99.83%`
+  * **Held-Out Exact ExpRate (`beam=4`):** **`97.80%`** (`linear_eq: 99.26%`, `sqrt: 98.82%`, `fraction: 98.78%`, `combined_2d: 98.78%`, `polynomial_power: 97.02%`, `arithmetic: 92.31%`)
+  * **SymPy Symbolic Equivalence Accuracy:** **`97.90%`** (`sqrt: 99.41%`)
+* **Zero-Dependency LaTeX → SymPy Solver (`pipeline/latex_solver.py`):** Solves fractional equations (`\frac{x+3}{2}=5 → x = 7`), radical equations (`\sqrt{x+4}=3 → x = 5`), simplifies rational products (`\frac{2x^{2}}{6x^{2}y^{2}}\cdot 7z = 0 → 7z/(3y^{2}) = 0`), evaluates `\pi` & fractions, factors polynomials (`12x^{2}y - 18xy^{2} → 6xy(2x - 3y)`), and live-solves inline LaTeX edits in the browser with **KaTeX** rendering.
 
 ### Stage 1.8 — 20-Class Symbol CNN + OpenCV Pipeline
 * **20-Class Residual CNN (`MathSymbolCNN-SE`, 405,524 params):** Trained from scratch on real **MNIST** (`0–9`), real **HASYv2** handwritten symbols, Bezier operators (`+`, `-`, `×`, `÷`, `(`, `)`, `=`, `x`, `y`), and non-math clutter (`noise`) — achieving **99.55% val**, **99.64% overall test**, and **99.53% real-human test accuracy** (10,436 real test samples).
@@ -34,7 +34,7 @@ An end-to-end handwritten math recognition and algebra solver built from scratch
 
 ```text
 ├── ml_stage2/
-│   ├── vocab.py          # Canonical 32-token LaTeX vocabulary & sequence helpers
+│   ├── vocab.py          # Canonical 34-token LaTeX vocabulary & sequence helpers
 │   ├── preprocess_2d.py  # Shared aspect-preserving 96x384 normalizer (train + serve)
 │   ├── synth_2d.py       # Leak-free MNIST/HASYv2/Bezier 2D expression layout synthesizer
 │   ├── model.py          # ResNet-SE (12x24) + 2D Sinusoidal PE + 3-Layer Transformer Decoder

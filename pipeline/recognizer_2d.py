@@ -14,7 +14,7 @@ import torch
 from ml_stage2.model import Math2DTransformer
 from ml_stage2.preprocess_2d import IMG_H, IMG_W, image_2d_to_tensor, normalize_2d_expression
 from ml_stage2.train import STAGE2_CKPT_PATH
-from ml_stage2.vocab import decode_ids, tokens_to_latex
+from ml_stage2.vocab import VOCAB, decode_ids, tokens_to_latex
 from pipeline.latex_solver import solve_latex
 from pipeline.segmenter import _estimate_line_slope, _filter_distant_stray_clusters, extract_ink_image
 
@@ -87,6 +87,25 @@ def _clean_and_deskew_ink(
         if groups:
             groups = _filter_distant_stray_clusters(groups, ref_height)
 
+    # Drop tiny isolated specks floating far above/below the expression on photos
+    # (preserves decimal points, \cdot, and division dots near neighboring characters)
+    if effective_mode == "photo" and len(groups) >= 4:
+        filtered: list[dict] = []
+        for idx, g in enumerate(groups):
+            gw = g["x1"] - g["x0"]
+            gh = g["y1"] - g["y0"]
+            if max(gw, gh) < 0.24 * ref_height:
+                min_vgap = min(
+                    max(0, max(g["y0"], other["y0"]) - min(g["y1"], other["y1"]))
+                    for j, other in enumerate(groups)
+                    if j != idx
+                )
+                if min_vgap > 0.65 * ref_height:
+                    continue
+            filtered.append(g)
+        if filtered:
+            groups = filtered
+
     if not groups:
         return ink
 
@@ -128,6 +147,7 @@ class MathRecognizer2D:
 
         ckpt = torch.load(self.checkpoint_path, map_location=self.device, weights_only=True)
         model = Math2DTransformer(
+            vocab_size=len(ckpt.get("vocab", VOCAB)),
             d_model=int(ckpt.get("d_model", 256)),
             nhead=int(ckpt.get("nhead", 8)),
             num_decoder_layers=int(ckpt.get("num_decoder_layers", 3)),
@@ -180,7 +200,7 @@ class MathRecognizer2D:
 
         t0 = time.perf_counter()
         ink, binary, full_size, crop_rect_px, effective_mode = extract_ink_image(
-            image_bytes, source_mode=source_mode, crop_box=crop_box
+            image_bytes, source_mode=source_mode, crop_box=crop_box, adaptive_c=10
         )
         img_h, img_w = binary.shape[:2]
 

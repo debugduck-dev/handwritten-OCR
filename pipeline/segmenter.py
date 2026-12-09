@@ -41,6 +41,7 @@ def extract_ink_image(
     image_bytes: bytes,
     source_mode: str = "auto",
     crop_box: tuple[float, float, float, float] | None = None,
+    adaptive_c: int = 13,
 ) -> tuple[np.ndarray, np.ndarray, tuple[int, int], tuple[int, int, int, int], str]:
     """Decode PNG/JPG bytes, optionally apply normalized crop_box, and extract ink.
 
@@ -126,7 +127,7 @@ def extract_ink_image(
         cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
         cv2.THRESH_BINARY_INV,
         blockSize=block,
-        C=13,
+        C=adaptive_c,
     )
     # Remove tiny paper specks ONLY (no morphological closing so tight '=' bars stay distinct)
     k_open = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2, 2))

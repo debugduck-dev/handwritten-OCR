@@ -44,6 +44,7 @@ STAGE2_HASYV2_MAP: dict[str, str] = {
     "+": "+",
     "-": "-",
     r"\times": r"\times",
+    r"\cdot": r"\cdot",
     r"\div": r"\div",
     r"\pi": r"\pi",
     "a": "a",
@@ -51,9 +52,10 @@ STAGE2_HASYV2_MAP: dict[str, str] = {
     "c": "c",
     "x": "x",
     "y": "y",
+    "z": "z",
 }
 
-SYNTH_SUPPORTED = {"+", "-", r"\times", r"\div", "=", "(", ")", ".", "x", "y", "a", "b", "c", r"\pi"}
+SYNTH_SUPPORTED = {"7", "+", "-", r"\times", r"\cdot", r"\div", "=", "(", ")", ".", "x", "y", "z", "a", "b", "c", r"\pi"}
 CATEGORIES = ("arithmetic", "linear_eq", "polynomial_power", "fraction", "sqrt", "combined_2d")
 
 
@@ -256,6 +258,44 @@ def _synth_tight_glyph(tok: str, rng: np.random.Generator) -> np.ndarray:
         )
         canvas = _apply_mild_jitter(canvas, rng, 9.0)
 
+    elif tok == "7":
+        # European crossed 7 (top bar + slanted stem + middle horizontal crossbar)
+        hw = rng.uniform(14, 21)
+        hh = rng.uniform(22, 29)
+        top_y = c - hh
+        bot_y = c + hh
+        x_l, x_r = c - hw, c + hw
+        if rng.random() < 0.35:
+            _draw_hand_stroke(canvas, (x_l, top_y + rng.uniform(4, 9)), (x_l + 2, top_y), rng, thickness, bend=0.04)
+        _draw_hand_stroke(canvas, (x_l, top_y), (x_r, top_y + rng.uniform(-2, 2)), rng, thickness, bend=0.05)
+        _draw_hand_stroke(canvas, (x_r, top_y), (c - hw * 0.35, bot_y), rng, thickness, bend=0.06)
+        bar_y = c + rng.uniform(-3, 5)
+        bar_w = rng.uniform(11, 18)
+        _draw_hand_stroke(canvas, (c - bar_w * 0.65, bar_y), (c + bar_w * 0.85, bar_y + rng.uniform(-2, 2)), rng, max(2, thickness - 1), bend=0.05)
+        canvas = _apply_mild_jitter(canvas, rng, 9.0)
+
+    elif tok == "z":
+        # Handwritten z (50% with middle horizontal crossbar as in European handwriting)
+        hw = rng.uniform(14, 21)
+        hh = rng.uniform(16, 23)
+        top_y = c - hh
+        bot_y = c + hh
+        _draw_hand_stroke(canvas, (c - hw, top_y), (c + hw, top_y + rng.uniform(-2, 2)), rng, thickness, bend=0.06)
+        _draw_hand_stroke(canvas, (c + hw, top_y), (c - hw, bot_y), rng, thickness, bend=0.05)
+        _draw_hand_stroke(canvas, (c - hw, bot_y), (c + hw, bot_y + rng.uniform(-2, 2)), rng, thickness, bend=0.06)
+        if rng.random() < 0.55:
+            bar_w = hw * rng.uniform(0.65, 0.95)
+            _draw_hand_stroke(canvas, (c - bar_w, c + rng.uniform(-2, 2)), (c + bar_w, c + rng.uniform(-2, 2)), rng, max(2, thickness - 1), bend=0.05)
+        canvas = _apply_mild_jitter(canvas, rng, 10.0)
+
+    elif tok == r"\cdot":
+        if rng.random() < 0.70:
+            _draw_dot(canvas, c, c, rng, rng.uniform(4.0, 7.2))
+        else:
+            # Small open/hollow pencil dot ring
+            r = max(3, int(round(rng.uniform(4.0, 7.0))))
+            cv2.circle(canvas, (int(c), int(c)), r, 255, thickness=max(2, int(rng.integers(2, 4))), lineType=cv2.LINE_AA)
+
     else:
         raise ValueError(f"Unsupported synthetic glyph: {tok!r}")
 
@@ -277,10 +317,13 @@ class GlyphBank:
 
     def sample(self, tok: str, split: str, rng: np.random.Generator) -> np.ndarray:
         pool = self.pools[split]
-        # Digits: mix real MNIST + real HASYv2
+        # Digits: mix real MNIST + real HASYv2 (+ crossed synthetic 7)
         if tok.isdigit():
             mnist_list = pool.get(f"mnist_{tok}", [])
             hasy_list = pool.get(f"hasy_{tok}", [])
+            synth_list = pool.get(f"synth_{tok}", [])
+            if synth_list and rng.random() < 0.22:
+                return synth_list[int(rng.integers(0, len(synth_list)))]
             if hasy_list and rng.random() < 0.08:
                 return hasy_list[int(rng.integers(0, len(hasy_list)))]
             return mnist_list[int(rng.integers(0, len(mnist_list)))]
@@ -420,10 +463,14 @@ def _render_symbol_box(tok: str, scale: float, bank: GlyphBank, split: str, rng:
         target_h = unit * float(rng.uniform(0.88, 1.05))
         img = _resize_to_height(raw, target_h, max_w=unit * 1.15)
         baseline_y = float(img.shape[0]) - 1.0
-    elif tok in ("x", "a", "c", r"\pi"):
+    elif tok in ("x", "z", "a", "c", r"\pi"):
         target_h = unit * float(rng.uniform(0.68, 0.84))
         img = _resize_to_height(raw, target_h, max_w=unit * 1.15)
         baseline_y = float(img.shape[0]) - 1.0
+    elif tok == r"\cdot":
+        target_h = max(4.0, unit * float(rng.uniform(0.16, 0.28)))
+        img = _resize_to_height(raw, target_h, max_w=unit * 0.34)
+        baseline_y = 0.5 * float(img.shape[0]) + 0.42 * unit
     elif tok == "y":
         target_h = unit * float(rng.uniform(0.95, 1.18))
         img = _resize_to_height(raw, target_h, max_w=unit * 1.05)
@@ -475,12 +522,12 @@ def _concat_boxes(
         prev_tok = boxes[i - 1].tokens[-1]
         cur_tok = boxes[i].tokens[0]
         # 15% of horizontal transitions intentionally touch or lightly overlap!
-        if rng.random() < 0.15 and cur_tok != "=" and prev_tok != "=":
+        if rng.random() < 0.15 and cur_tok not in ("=", r"\cdot") and prev_tok not in ("=", r"\cdot"):
             gap = float(rng.uniform(-3.0, 0.8) * scale)
         else:
             gap = float(rng.uniform(2.5, 9.0) * scale)
-            if extra_pad_ops and (prev_tok in ("+", "-", "=") or cur_tok in ("+", "-", "=")):
-                gap += float(rng.uniform(1.5, 4.5) * scale)
+            if extra_pad_ops and (prev_tok in ("+", "-", "=", r"\cdot") or cur_tok in ("+", "-", "=", r"\cdot")):
+                gap += float(rng.uniform(2.0, 12.0) * scale if rng.random() < 0.35 else rng.uniform(1.5, 4.5) * scale)
         nxt_x = max(0, int(round(xs[-1] + boxes[i - 1].w + gap)))
         xs.append(nxt_x)
 
@@ -539,7 +586,7 @@ def _render_power(base: RenderedBox, exp: RenderedBox, scale: float, rng: np.ran
 def _render_frac(num: RenderedBox, den: RenderedBox, scale: float, rng: np.random.Generator) -> RenderedBox:
     pad_bar = max(4, int(round(rng.uniform(5.0, 10.0) * scale)))
     bar_w = max(num.w, den.w) + 2 * pad_bar
-    v_gap = max(4, int(round(rng.uniform(4.5, 8.5) * scale)))
+    v_gap = max(2, int(round(rng.uniform(2.5, 8.0) * scale)))
     bar_thick = max(2, int(round(rng.uniform(2.2, 3.8) * scale)))
     bar_box_h = bar_thick + 6
 
@@ -667,33 +714,26 @@ def _ast_dec(rng: np.random.Generator) -> Any:
     return ("seq", list(str(a)) + [".", str(b)])
 
 
-def _ast_var(rng: np.random.Generator, choices: tuple[str, ...] = ("x", "y", "a", "b", "c")) -> str:
+def _ast_var(rng: np.random.Generator, choices: tuple[str, ...] = ("x", "y", "z", "a", "b", "c")) -> str:
     return str(rng.choice(choices))
 
 
-def _ast_term(rng: np.random.Generator, allow_pow: bool = True, allow_pi: bool = True) -> Any:
-    r = rng.random()
-    v = str(rng.choice(("x", "y", "a", "b")))
-    if r < 0.28:
-        return _ast_num(rng, 1, 18)
-    if r < 0.52:
-        coef = _ast_num(rng, 2, 12)
-        return ("seq", [coef, v])
-    if allow_pow and r < 0.78:
-        exp = str(int(rng.integers(2, 4)))
-        if rng.random() < 0.5:
-            return ("pow", v, exp)
-        coef = _ast_num(rng, 2, 9)
-        return ("seq", [coef, ("pow", v, exp)])
-    if allow_pi and r < 0.90:
-        if rng.random() < 0.5:
-            return ("seq", [r"\pi", v])
-        return ("seq", [r"\pi", ("pow", "x", "2")])
-    return ("seq", ["6", "x", "y"]) if rng.random() < 0.5 else v
+def _ast_monomial(rng: np.random.Generator, max_vars: int = 2, allow_pow: bool = True) -> Any:
+    """Compositional algebraic monomial such as 2x^{2}, 6x^{2}y^{2}, 7z, or 3xy."""
+    parts: list[Any] = []
+    if rng.random() < 0.82:
+        parts.append(_ast_num(rng, 2, 14))
+    var_pool = list(rng.choice(["x", "y", "z", "a", "b"], size=int(rng.integers(1, max_vars + 1)), replace=False))
+    for v in var_pool:
+        if allow_pow and rng.random() < 0.48:
+            parts.append(("pow", str(v), str(int(rng.integers(2, 4)))))
+        else:
+            parts.append(str(v))
+    return parts[0] if len(parts) == 1 else ("seq", parts)
 
 
 def _ast_linear_sum(rng: np.random.Generator, var: str | None = None) -> Any:
-    v = var or _ast_var(rng, ("x", "y", "a", "b"))
+    v = var or _ast_var(rng, ("x", "y", "z", "a", "b"))
     op = str(rng.choice(["+", "-"]))
     c1 = int(rng.integers(1, 15))
     lhs = v if c1 == 1 else ("seq", [_ast_num(rng, c1, c1), v])
@@ -701,14 +741,20 @@ def _ast_linear_sum(rng: np.random.Generator, var: str | None = None) -> Any:
     return ("seq", [lhs, op, rhs])
 
 
+def _ast_rhs_val(rng: np.random.Generator, low: int = 2, high: int = 30, zero_prob: float = 0.25) -> Any:
+    if rng.random() < zero_prob:
+        return "0"
+    return _ast_num(rng, low, high)
+
+
 def sample_expression_ast(rng: np.random.Generator) -> tuple[Any, str]:
-    """Sample a balanced 2D math expression AST and its category label."""
-    cat = str(rng.choice(CATEGORIES, p=[0.14, 0.16, 0.18, 0.24, 0.20, 0.08]))
+    """Sample a compositional, balanced 2D math expression AST and its category label."""
+    cat = str(rng.choice(CATEGORIES, p=[0.12, 0.14, 0.16, 0.30, 0.18, 0.10]))
 
     if cat == "arithmetic":
         mode = int(rng.integers(0, 3))
         if mode == 0:
-            op = str(rng.choice(["+", "-", r"\times", r"\div"]))
+            op = str(rng.choice(["+", "-", r"\times", r"\cdot", r"\div"]))
             a = _ast_num(rng, 2, 120)
             b = _ast_num(rng, 2, 40)
             return ("seq", [a, op, b]), cat
@@ -716,32 +762,37 @@ def sample_expression_ast(rng: np.random.Generator) -> tuple[Any, str]:
             op = str(rng.choice(["+", "-"]))
             return ("seq", [_ast_dec(rng), op, _ast_dec(rng)]), cat
         op1 = str(rng.choice(["+", "-"]))
-        op2 = str(rng.choice([r"\times", "+"]))
+        op2 = str(rng.choice([r"\times", r"\cdot", "+"]))
         return ("seq", [("paren", ("seq", [_ast_num(rng, 2, 15), op1, _ast_num(rng, 1, 12)])), op2, _ast_num(rng, 2, 9)]), cat
 
     if cat == "linear_eq":
         mode = int(rng.integers(0, 4))
-        v = _ast_var(rng, ("x", "y", "a", "b"))
+        v = _ast_var(rng, ("x", "y", "z", "a", "b"))
         if mode == 0:
-            return ("seq", [_ast_linear_sum(rng, v), "=", _ast_num(rng, 2, 35)]), cat
+            return ("seq", [_ast_linear_sum(rng, v), "=", _ast_rhs_val(rng, 2, 35)]), cat
         if mode == 1:
             op = str(rng.choice(["+", "-"]))
-            return ("seq", [_ast_num(rng, 2, 9), ("paren", ("seq", [v, op, _ast_num(rng, 1, 9)])), "=", _ast_num(rng, 4, 30)]), cat
+            return ("seq", [_ast_num(rng, 2, 9), ("paren", ("seq", [v, op, _ast_num(rng, 1, 9)])), "=", _ast_rhs_val(rng, 4, 30)]), cat
         if mode == 2:
-            return ("seq", [_ast_num(rng, 2, 6), r"\pi", v, "=", _ast_num(rng, 4, 24)]), cat
-        v2 = "y" if v == "x" else "x"
-        return ("seq", [_ast_num(rng, 2, 8), v, "+", _ast_num(rng, 2, 8), v2, "=", _ast_num(rng, 5, 40)]), cat
+            mul_op = [] if rng.random() < 0.7 else [r"\cdot"]
+            return ("seq", [_ast_num(rng, 2, 6), *mul_op, r"\pi", v, "=", _ast_rhs_val(rng, 4, 24)]), cat
+        v2 = "y" if v == "x" else ("z" if v == "y" else "x")
+        return ("seq", [_ast_num(rng, 2, 8), v, str(rng.choice(["+", "-"])), _ast_num(rng, 2, 8), v2, "=", _ast_rhs_val(rng, 5, 40)]), cat
 
     if cat == "polynomial_power":
         mode = int(rng.integers(0, 5))
-        v = _ast_var(rng, ("x", "y", "a", "b"))
+        v = _ast_var(rng, ("x", "y", "z", "a", "b"))
         if mode == 0:
             op1 = str(rng.choice(["+", "-"]))
             op2 = str(rng.choice(["+", "-"]))
-            return ("seq", [("pow", v, "2"), op1, _ast_num(rng, 2, 9), v, op2, _ast_num(rng, 1, 12)]), cat
+            core = ("seq", [("pow", v, "2"), op1, _ast_num(rng, 2, 9), v, op2, _ast_num(rng, 1, 12)])
+            if rng.random() < 0.35:
+                return ("seq", [core, "=", "0"]), cat
+            return core, cat
         if mode == 1:
             c1, c2 = _ast_num(rng, 2, 18), _ast_num(rng, 2, 18)
-            return ("seq", [c1, ("pow", "x", "2"), "y", "-", c2, "x", ("pow", "y", "2")]), cat
+            v1, v2 = rng.choice([("x", "y"), ("x", "z"), ("y", "z")])
+            return ("seq", [c1, ("pow", str(v1), "2"), str(v2), "-", c2, str(v1), ("pow", str(v2), "2")]), cat
         if mode == 2:
             return ("seq", [("pow", "a", "2"), "+", ("pow", "b", "2"), "=", ("pow", "c", "2")]), cat
         if mode == 3:
@@ -754,22 +805,41 @@ def sample_expression_ast(rng: np.random.Generator) -> tuple[Any, str]:
         return ("seq", [("pow", v, "2"), "-", _ast_num(rng, sq, sq), "=", "0"]), cat
 
     if cat == "fraction":
-        mode = int(rng.integers(0, 5))
+        mode = int(rng.integers(0, 7))
         if mode == 0:
-            op = str(rng.choice(["+", "-"]))
+            op = str(rng.choice(["+", "-", r"\cdot"]))
             f1 = ("frac", _ast_num(rng, 1, 9), _ast_num(rng, 2, 9))
             f2 = ("frac", _ast_num(rng, 1, 9), _ast_num(rng, 2, 9))
             return ("seq", [f1, op, f2]), cat
         if mode == 1:
-            v = _ast_var(rng, ("x", "y"))
-            return ("seq", [("frac", _ast_linear_sum(rng, v), _ast_num(rng, 2, 9)), "=", _ast_num(rng, 2, 15)]), cat
+            v = _ast_var(rng, ("x", "y", "z"))
+            return ("seq", [("frac", _ast_linear_sum(rng, v), _ast_num(rng, 2, 9)), "=", _ast_rhs_val(rng, 2, 15)]), cat
         if mode == 2:
-            num = ("seq", [("pow", "x", "2"), str(rng.choice(["+", "-"])), _ast_num(rng, 1, 9)])
-            den = ("seq", [_ast_num(rng, 2, 6), _ast_var(rng, ("x", "y"))])
+            v = _ast_var(rng, ("x", "y", "z"))
+            num = ("seq", [("pow", v, "2"), str(rng.choice(["+", "-"])), _ast_num(rng, 1, 9)])
+            den = _ast_monomial(rng, max_vars=2, allow_pow=True)
             return ("frac", num, den), cat
         if mode == 3:
-            return ("frac", ("seq", [_ast_var(rng, ("a", "x")), "+", _ast_var(rng, ("b", "y"))]), _ast_var(rng, ("c", "2"))), cat
-        return ("seq", [("frac", _ast_var(rng, ("x", "y")), _ast_num(rng, 2, 7)), "+", _ast_num(rng, 1, 8), "=", _ast_num(rng, 4, 15)]), cat
+            return ("frac", ("seq", [_ast_var(rng, ("a", "x")), "+", _ast_var(rng, ("b", "y", "z"))]), _ast_var(rng, ("c", "2", "z"))), cat
+        if mode == 4:
+            # Monomial-over-monomial fraction, e.g. \frac{2x^{2}}{6x^{2}y^{2}}
+            f = ("frac", _ast_monomial(rng, max_vars=2, allow_pow=True), _ast_monomial(rng, max_vars=2, allow_pow=True))
+            if rng.random() < 0.45:
+                return ("seq", [f, "=", _ast_rhs_val(rng, 1, 12, zero_prob=0.55)]), cat
+            return f, cat
+        if mode == 5:
+            # Compositional fraction product/sum with \cdot or \times: e.g. \frac{2x^{2}}{6x^{2}y^{2}} \cdot 7z = 0
+            f = ("frac", _ast_monomial(rng, max_vars=2, allow_pow=True), _ast_monomial(rng, max_vars=2, allow_pow=True))
+            op = str(rng.choice([r"\cdot", r"\times", "+", "-"]))
+            rhs_term = (
+                ("frac", _ast_monomial(rng, max_vars=1, allow_pow=True), _ast_num(rng, 2, 9))
+                if rng.random() < 0.30
+                else _ast_monomial(rng, max_vars=1, allow_pow=True)
+            )
+            if rng.random() < 0.70:
+                return ("seq", [f, op, rhs_term, "=", _ast_rhs_val(rng, 1, 15, zero_prob=0.60)]), cat
+            return ("seq", [f, op, rhs_term]), cat
+        return ("seq", [("frac", _ast_var(rng, ("x", "y", "z")), _ast_num(rng, 2, 7)), "+", _ast_num(rng, 1, 8), "=", _ast_rhs_val(rng, 4, 15)]), cat
 
     if cat == "sqrt":
         mode = int(rng.integers(0, 5))
@@ -777,22 +847,23 @@ def sample_expression_ast(rng: np.random.Generator) -> tuple[Any, str]:
             sq = int(rng.choice([4, 9, 16, 25, 36, 49, 64, 81]))
             return ("sqrt", _ast_num(rng, sq, sq)), cat
         if mode == 1:
-            return ("seq", [("sqrt", _ast_linear_sum(rng, "x")), "=", _ast_num(rng, 2, 7)]), cat
+            return ("seq", [("sqrt", _ast_linear_sum(rng, _ast_var(rng, ("x", "z")))), "=", _ast_rhs_val(rng, 2, 7)]), cat
         if mode == 2:
-            return ("sqrt", ("seq", [("pow", "x", "2"), "+", ("pow", "y", "2")])), cat
+            v1, v2 = rng.choice([("x", "y"), ("x", "z")])
+            return ("sqrt", ("seq", [("pow", str(v1), "2"), "+", ("pow", str(v2), "2")])), cat
         if mode == 3:
-            return ("seq", [_ast_num(rng, 2, 6), ("sqrt", _ast_var(rng, ("x", "a"))), "=", _ast_num(rng, 4, 18)]), cat
+            return ("seq", [_ast_num(rng, 2, 6), ("sqrt", _ast_var(rng, ("x", "a", "z"))), "=", _ast_rhs_val(rng, 4, 18)]), cat
         return ("sqrt", ("seq", [("pow", _ast_num(rng, 2, 5), "2"), "+", ("pow", _ast_num(rng, 2, 6), "2")])), cat
 
     # combined_2d
     mode = int(rng.integers(0, 4))
     if mode == 0:
-        return ("seq", [("frac", ("sqrt", _ast_var(rng, ("x", "a"))), _ast_num(rng, 2, 6)), "=", _ast_num(rng, 2, 8)]), cat
+        return ("seq", [("frac", ("sqrt", _ast_var(rng, ("x", "a", "z"))), _ast_num(rng, 2, 6)), "=", _ast_rhs_val(rng, 2, 8)]), cat
     if mode == 1:
         sq = int(rng.choice([4, 9, 16, 25]))
         return ("frac", ("sqrt", _ast_num(rng, sq, sq)), _ast_num(rng, 2, 6)), cat
     if mode == 2:
-        return ("seq", [("sqrt", ("frac", _ast_var(rng, ("a", "x")), _ast_var(rng, ("b", "y")))), "=", "c"]), cat
+        return ("seq", [("sqrt", ("frac", _ast_var(rng, ("a", "x")), _ast_var(rng, ("b", "y", "z")))), "=", "c"]), cat
     return ("pow", ("paren", ("frac", _ast_var(rng, ("x", "a")), _ast_num(rng, 2, 5))), "2"), cat
 
 

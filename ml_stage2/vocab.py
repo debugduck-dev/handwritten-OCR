@@ -20,10 +20,10 @@ VOCAB: list[str] = [
     EOS_TOKEN,
     # Digits (10)
     "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
-    # Variables & constants (6)
-    "x", "y", "a", "b", "c", r"\pi",
-    # Operators & delimiters (8)
-    "+", "-", r"\times", r"\div", "=", "(", ")", ".",
+    # Variables & constants (7)
+    "x", "y", "z", "a", "b", "c", r"\pi",
+    # Operators & delimiters (9)
+    "+", "-", r"\times", r"\cdot", r"\div", "=", "(", ")", ".",
     # 2D structure tokens (5)
     r"\frac", r"\sqrt", "^", "{", "}",
 ]
@@ -31,13 +31,13 @@ VOCAB: list[str] = [
 PAD_ID: int = 0
 BOS_ID: int = 1
 EOS_ID: int = 2
-VOCAB_SIZE: int = len(VOCAB)  # 32
+VOCAB_SIZE: int = len(VOCAB)  # 34
 MAX_SEQ_LEN: int = 64
 
 TOKEN_TO_ID: dict[str, int] = {tok: idx for idx, tok in enumerate(VOCAB)}
 ID_TO_TOKEN: dict[int, str] = {idx: tok for idx, tok in enumerate(VOCAB)}
 
-_NEEDS_SPACE_AFTER_BEFORE_ALPHA = {r"\pi", r"\times", r"\div"}
+_NEEDS_SPACE_AFTER_BEFORE_ALPHA = {r"\pi", r"\times", r"\cdot", r"\div"}
 
 
 def encode_tokens(tokens: list[str]) -> list[int]:
@@ -87,5 +87,6 @@ if __name__ == "__main__":
     enc = encode_tokens(sample)
     dec = decode_ids(enc)
     assert dec == sample
-    assert VOCAB_SIZE == 32
+    assert VOCAB_SIZE == 34
+    assert tokens_to_latex(["7", "z", r"\cdot", "3", "x"]) == r"7z\cdot 3x"
     print(f"VOCAB_SIZE={VOCAB_SIZE} | encoded={enc} | latex={tokens_to_latex(dec)}")

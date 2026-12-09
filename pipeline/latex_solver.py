@@ -15,7 +15,7 @@ from dataclasses import dataclass
 
 import sympy as sp
 
-SYMBOLS: dict[str, sp.Symbol] = {name: sp.Symbol(name) for name in ("x", "y", "a", "b", "c")}
+SYMBOLS: dict[str, sp.Symbol] = {name: sp.Symbol(name) for name in ("x", "y", "z", "a", "b", "c")}
 
 
 @dataclass
@@ -39,6 +39,8 @@ def _normalize_latex_input(raw: str) -> tuple[str, list[str]]:
 
     s = (
         s.replace("×", r"\times ")
+        .replace("·", r"\cdot ")
+        .replace("⋅", r"\cdot ")
         .replace("÷", r"\div ")
         .replace("π", r"\pi ")
         .replace("−", "-")
@@ -141,11 +143,12 @@ class _LatexParser:
                 (tok == ("OP", "*"))
                 or (tok == ("OP", "/"))
                 or (tok == ("CMD", r"\times"))
+                or (tok == ("CMD", r"\cdot"))
                 or (tok == ("CMD", r"\div"))
             ):
                 kind, val = self.consume()
                 right, prev_num = self.parse_power()
-                if val in ("*", r"\times"):
+                if val in ("*", r"\times", r"\cdot"):
                     left = left * right
                 else:
                     if right == 0:

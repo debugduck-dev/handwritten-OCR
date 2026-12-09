@@ -16,18 +16,20 @@ from pipeline.latex_solver import are_latex_equivalent, solve_latex
 
 
 def test_vocab_roundtrip() -> None:
-    assert VOCAB_SIZE == 32
+    assert VOCAB_SIZE == 34
     cases = [
         [r"\frac", "{", "x", "+", "3", "}", "{", "2", "}", "=", "5"],
         [r"\sqrt", "{", "x", "^", "{", "2", "}", "+", "y", "^", "{", "2", "}", "}"],
         ["2", r"\pi", "x", "=", "1", "0"],
+        [r"\frac", "{", "2", "x", "^", "{", "2", "}", "}", "{", "6", "x", "^", "{", "2", "}", "y", "^", "{", "2", "}", "}", r"\cdot", "7", "z", "=", "0"],
     ]
     for toks in cases:
         enc = encode_tokens(toks)
         dec = decode_ids(enc)
         assert dec == toks, f"Roundtrip failed: {toks} -> {enc} -> {dec}"
     assert tokens_to_latex(["2", r"\pi", "x"]) == r"2\pi x"
-    print("  [PASS] Stage 2 vocab roundtrip & spacing checks (32 tokens)")
+    assert tokens_to_latex(["7", "z", r"\cdot", "3", "x"]) == r"7z\cdot 3x"
+    print("  [PASS] Stage 2 vocab roundtrip & spacing checks (34 tokens)")
 
 
 def test_latex_solver() -> None:
@@ -44,6 +46,7 @@ def test_latex_solver() -> None:
         (r"(\frac{3}{2})^{2}", "evaluation", "9/4"),
         ("12x^{2}y-18xy^{2}\n= 6xy(2x - 3y)", "derivation", "Step Verified ✓ (Equal)"),
         (r"4(x-2)=12", "equation", "x = 5"),
+        (r"\frac{2x^{2}}{6x^{2}y^{2}}\cdot 7z=0", "equation", "7*z/(3*y^2) = 0"),
     ]
     for latex, expected_kind, expected_res in cases:
         res = solve_latex(latex)
@@ -53,7 +56,7 @@ def test_latex_solver() -> None:
     assert are_latex_equivalent(r"\frac{x+3}{2}=5", r"\frac{3+x}{2}=5")
     assert are_latex_equivalent(r"2x+5=13", r"2x=8")
     assert not are_latex_equivalent(r"\frac{x+3}{2}=5", r"\frac{x+2}{2}=5")
-    print(f"  [PASS] LaTeX -> SymPy solver: {len(cases)}/12 cases + equivalence checks passed")
+    print(f"  [PASS] LaTeX -> SymPy solver: {len(cases)}/{len(cases)} cases + equivalence checks passed")
 
 
 def _render_paper_png_bytes(img_white_on_black: np.ndarray) -> bytes:
@@ -81,6 +84,11 @@ def test_end_to_end_2d_recognition() -> None:
         ("poly_factor", ("seq", ["1", "2", ("pow", "x", "2"), "y", "-", "1", "8", "x", ("pow", "y", "2")]), "6xy(2x - 3y)"),
         ("touching_linear", ("seq", ["2", "x", "+", "5", "=", "1", "3"]), "x = 4"),
         ("combined_sqrt_frac", ("frac", ("sqrt", ("seq", ["1", "6"])), "2"), "2"),
+        (
+            "frac_cdot_z_eq_0",
+            ("seq", [("frac", ("seq", ["2", ("pow", "x", "2")]), ("seq", ["6", ("pow", "x", "2"), ("pow", "y", "2")])), r"\cdot", "7", "z", "=", "0"]),
+            "7*z/(3*y^2) = 0",
+        ),
     ]
 
     passed = 0
@@ -97,8 +105,8 @@ def test_end_to_end_2d_recognition() -> None:
         passed += int(ok)
         print(f"    - {name:20s}: pred={res['latex']:22s} | ans={res['result_text']:16s} (exp {expected_ans}) [{'OK' if ok else 'FAIL'}]")
 
-    assert passed >= 5, f"Only {passed}/6 end-to-end Stage 2 test expressions passed"
-    print(f"  [PASS] End-to-end 2D Transformer recognition: {passed}/6 unseen test expressions passed")
+    assert passed >= 6, f"Only {passed}/7 end-to-end Stage 2 test expressions passed"
+    print(f"  [PASS] End-to-end 2D Transformer recognition: {passed}/7 unseen test expressions passed")
 
 
 def test_fastapi_stage2_routes() -> None:
