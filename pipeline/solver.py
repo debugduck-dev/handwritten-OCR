@@ -14,8 +14,9 @@ Lesson note — Neural Perception + Symbolic Reasoning:
 from __future__ import annotations
 
 import math
+import re
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Sequence
 
 import sympy as sp
 from sympy.parsing.sympy_parser import (
@@ -25,6 +26,7 @@ from sympy.parsing.sympy_parser import (
 )
 
 from ml.classes import CLASS_TO_DISPLAY, CLASS_TO_TOKEN, DIGIT_CLASSES, NOISE_CLASS, VARIABLE_CLASSES
+from pipeline.latex_solver import MAX_EXPONENT
 
 TRANSFORMS = standard_transformations + (implicit_multiplication_application,)
 X_SYM = sp.Symbol("x")
@@ -49,6 +51,8 @@ SUPERSCRIPT_MAP: dict[str, str] = {
     "x": "ˣ",
     "y": "ʸ",
 }
+
+_NEQ = r"\neq"  # kept outside f-strings: backslashes in f-string expressions need Python 3.12+
 
 
 @dataclass
@@ -176,7 +180,7 @@ def detect_superscripts(
         base_idx: int | None = None
         for pos, i in enumerate(idxs):
             cls = classes[i]
-            l, t, r, b = deskew_rects[i]
+            left, t, r, b = deskew_rects[i]
             h = b - t
             cy = 0.5 * (t + b)
 
@@ -200,14 +204,14 @@ def detect_superscripts(
                     and cy < bcy
                     and cy < line_med_cy - 0.25 * line_med_h
                     and h < 0.90 * line_med_h
-                    and (l - pr) <= 1.2 * line_med_h
+                    and (left - pr) <= 1.2 * line_med_h
                 ):
                     flags[i] = True
                     continue
 
             is_candidate_base = base_cls in (DIGIT_CLASSES | VARIABLE_CLASSES | {"rparen"})
             is_candidate_sup = cls in (DIGIT_CLASSES | VARIABLE_CLASSES | {"sub"})
-            gap_x = l - br
+            gap_x = left - br
 
             sub_ok = True
             if cls == "sub":
@@ -217,7 +221,7 @@ def detect_superscripts(
                 is_candidate_base
                 and is_candidate_sup
                 and sub_ok
-                and l >= bl
+                and left >= bl
                 and gap_x <= 1.45 * line_med_h
                 and cy < line_med_cy - 0.25 * line_med_h
                 and cy < bt + 0.35 * bh
@@ -248,13 +252,14 @@ def _format_sympy_value(val: sp.Expr) -> tuple[str, str | None]:
     return exact_str, dec_str
 
 
+_SUPERSCRIPT_DIGITS = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
+
+
 def _pretty_sympy_str(expr: sp.Expr) -> str:
     """Format a SymPy expression cleanly for display (e.g. 6*x*y*(2*x - 3*y) -> 6xy(2x - 3y))."""
     s = str(expr)
-    # Replace '**2', '**3', etc. with Unicode superscripts before stripping '*'
-    for d, sup in [("0", "⁰"), ("1", "¹"), ("2", "²"), ("3", "³"), ("4", "⁴"),
-                   ("5", "⁵"), ("6", "⁶"), ("7", "⁷"), ("8", "⁸"), ("9", "⁹")]:
-        s = s.replace(f"**{d}", sup)
+    # Replace '**2', '**12', etc. with Unicode superscripts (whole numbers at once) before stripping '*'
+    s = re.sub(r"\*\*(\d+)", lambda m: m.group(1).translate(_SUPERSCRIPT_DIGITS), s)
     s = s.replace("**", "^").replace("*", "")
     return s
 
@@ -304,7 +309,13 @@ def _line_to_sympy_str(tokens: list[TokenSpec], notes: list[str], line_label: st
             while i < n and working[i].is_superscript:
                 sup_buf.append(CLASS_TO_TOKEN[working[i].class_name])
                 i += 1
-            parts.append(f"**({''.join(sup_buf)})")
+            exponent = "".join(sup_buf)
+            # Same cap as the LaTeX solver: SymPy would compute 9**(99999999) exactly and hang.
+            # Checked per number, so signed or bracketed exponents (9^-99999999) are covered too.
+            for digits in re.findall(r"\d+", exponent):
+                if int(digits) > MAX_EXPONENT:
+                    raise ValueError(f"Exponent {exponent} is too large (max {MAX_EXPONENT}).")
+            parts.append(f"**({exponent})")
             # Insert explicit '*' after exponent if followed by digit, variable, or '('
             if i < n and working[i].class_name in (DIGIT_CLASSES | VARIABLE_CLASSES | {"lparen"}):
                 parts.append("*")
@@ -339,7 +350,19 @@ def _solve_single_line(
         working = working[:-1]
         notes.append("Ignored trailing '=' to evaluate the expression.")
 
-    token_str = _line_to_sympy_str(working, notes)
+    try:
+        token_str = _line_to_sympy_str(working, notes)
+    except ValueError as exc:
+        return SolveResult(
+            resolved_classes=resolved_all,
+            display_expression=display_expr,
+            sympy_expression="",
+            kind="error",
+            result_text="",
+            exact_latex="",
+            notes=notes,
+            error=str(exc),
+        )
     if not token_str:
         return SolveResult(
             resolved_classes=resolved_all,
@@ -431,7 +454,7 @@ def _solve_single_line(
                 sympy_expression=sympy_str,
                 kind="identity",
                 result_text=f"{'True' if is_true else 'False'} ({lhs_v} {rel} {rhs_v})",
-                exact_latex=f"{sp.latex(lhs_v)} {'=' if is_true else r'\\neq'} {sp.latex(rhs_v)}",
+                exact_latex=f"{sp.latex(lhs_v)} {'=' if is_true else _NEQ} {sp.latex(rhs_v)}",
                 notes=notes,
             )
 
@@ -602,7 +625,7 @@ def solve_symbol_sequence(raw_input: Sequence[str | TokenSpec | dict]) -> SolveR
                 sympy_expression=f"{e0} == {e1}",
                 kind="derivation",
                 result_text="Step Verified ✓  (Equal)" if is_equal else "Step Mismatch ✗  (Not Equal)",
-                exact_latex=f"{sp.latex(e0)} {'=' if is_equal else r'\\neq'} {sp.latex(e1)}",
+                exact_latex=f"{sp.latex(e0)} {'=' if is_equal else _NEQ} {sp.latex(e1)}",
                 notes=notes,
             )
         except Exception as exc:
@@ -705,22 +728,37 @@ def _is_line_syntax_valid(
                 return False
 
     toks = [TokenSpec(c, 0, bool(s)) for c, s in zip(work_cls, work_sups)]
-    sympy_str = _line_to_sympy_str(toks, [])
+    try:
+        sympy_str = _line_to_sympy_str(toks, [])
+    except ValueError:  # e.g. an exponent over MAX_EXPONENT: not a reading worth keeping
+        return False
     if not sympy_str:
         return False
 
+    # This only checks syntax, and it runs in the server process for every beam candidate, so never
+    # let SymPy evaluate (an unevaluated 9**(99999999) parses instantly; evaluating it can take hours).
     try:
         if "=" in sympy_str:
             parts = sympy_str.split("=")
             if len(parts) != 2 or not parts[0].strip() or not parts[1].strip():
                 return False
-            parse_expr(parts[0], local_dict=LOCAL_DICT, transformations=TRANSFORMS)
-            parse_expr(parts[1], local_dict=LOCAL_DICT, transformations=TRANSFORMS)
+            sides = parts
         else:
-            parse_expr(sympy_str, local_dict=LOCAL_DICT, transformations=TRANSFORMS)
-        return True
+            sides = [sympy_str]
+        return all(_parses_as_expression(side) for side in sides)
     except Exception:
         return False
+
+
+def _parses_as_expression(sympy_str: str) -> bool:
+    """Parse without evaluating; True only for a real expression.
+
+    Unevaluated parsing is more lenient than a real solve: e.g. 'x**(())' builds Pow(x, Tuple())
+    where evaluation would fail, so anything containing a non-expression node is rejected.
+    """
+    # (No warnings.catch_warnings() here: it is not thread-safe, and this runs in request threads.)
+    expr = parse_expr(sympy_str, local_dict=LOCAL_DICT, transformations=TRANSFORMS, evaluate=False)
+    return isinstance(expr, sp.Expr) and all(isinstance(node, sp.Expr) for node in sp.preorder_traversal(expr))
 
 
 def beam_decode_line(

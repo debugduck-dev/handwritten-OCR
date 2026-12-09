@@ -25,6 +25,19 @@ _TRIG_LOG_FUNCS: dict[str, object] = {
 }
 
 
+# Huge numeric exponents (9^{9^{9}}, (x+1)^{99999}) make SymPy run for minutes or exhaust memory.
+# This is a cheap first filter on each written exponent; the solver worker's time limit
+# (pipeline/safe_solve.py) is the real guard against slow inputs.
+MAX_EXPONENT = 100
+
+
+def _checked_pow(base: sp.Expr, exp: sp.Expr) -> sp.Expr:
+    # is_finite: x^{\infty} is a legitimate limit-style input, and nan must not be compared.
+    if exp.is_Number and exp.is_finite and abs(exp) > MAX_EXPONENT:
+        raise ValueError(f"Exponent {exp} is too large (max {MAX_EXPONENT}).")
+    return sp.Pow(base, exp)
+
+
 @dataclass
 class LatexSolveResult:
     latex: str
@@ -196,7 +209,7 @@ class _LatexParser:
                 self.expect_op("}")
             else:
                 exp, _ = self.parse_power()
-            return sp.Pow(base, exp), False
+            return _checked_pow(base, exp), False
         return base, is_num
 
     def parse_unary(self) -> tuple[sp.Expr, bool]:
@@ -308,7 +321,7 @@ class _LatexParser:
                 arg = self._parse_trig_arg()
                 res = _TRIG_LOG_FUNCS[val](arg)
                 if exp is not None:
-                    res = sp.Pow(res, exp)
+                    res = _checked_pow(res, exp)
                 return res, False
             if val == r"\int":
                 return self._parse_integral(), False
@@ -581,7 +594,7 @@ if __name__ == "__main__":
     ]
     for ltx, expected in cases:
         res = solve_latex(ltx)
-        print(f"{ltx:48s} -> {res.result_text:28s} | dec={res.decimal_value}")
+        print(f"{ltx:48s} -> {res.result_text:28s} (expected ~ {expected}) | dec={res.decimal_value}")
     assert are_latex_equivalent(r"\frac{x+3}{2}=5", r"\frac{3+x}{2}=5")
     assert are_latex_equivalent(r"2x+5=13", r"2x=8")
     assert not are_latex_equivalent(r"\frac{x+3}{2}=5", r"\frac{x+2}{2}=5")

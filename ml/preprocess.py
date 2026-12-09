@@ -23,7 +23,10 @@ TARGET_STROKE_PX: float = 2.3  # Target stroke width in final 32x32 image (match
 
 def estimate_stroke_width(binary_mask: np.ndarray) -> float:
     """Estimate average stroke thickness in pixels using the distance transform."""
-    dist = cv2.distanceTransform((binary_mask > 0).astype(np.uint8), cv2.DIST_L2, 3)
+    # Pad with background so a crop that is ink edge-to-edge still has a boundary to measure
+    # from (otherwise the distance transform returns ~FLT_MAX and the width overflows to inf).
+    mask = cv2.copyMakeBorder((binary_mask > 0).astype(np.uint8), 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=0)
+    dist = cv2.distanceTransform(mask, cv2.DIST_L2, 3)
     fg = dist[dist > 0]
     if fg.size == 0:
         return 1.0
