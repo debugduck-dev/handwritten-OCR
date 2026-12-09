@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import math
+import sys
 import time
 from pathlib import Path
 
@@ -11,11 +12,12 @@ import cv2
 import numpy as np
 import torch
 
+from ml.finetune_state import file_stamp, read_finetune_state, select_checkpoint
 from ml_stage2.model import Math2DTransformer
 from ml_stage2.preprocess_2d import IMG_H, IMG_W, image_2d_to_tensor, normalize_2d_expression
-from ml_stage2.train import STAGE2_CKPT_PATH
+from ml_stage2.train import STAGE2_CKPT_PATH, STAGE2_FINETUNED_CKPT_PATH
 from ml_stage2.vocab import VOCAB, decode_ids, tokens_to_latex
-from pipeline.latex_solver import solve_latex
+from pipeline.safe_solve import solve_latex_safe as solve_latex
 from pipeline.segmenter import _estimate_line_slope, _filter_distant_stray_clusters, extract_ink_image
 
 
@@ -132,20 +134,40 @@ def _clean_and_deskew_ink(
 class MathRecognizer2D:
     """Thread-safe Stage 2 Vision-to-LaTeX Transformer inference wrapper."""
 
-    def __init__(self, checkpoint_path: Path = STAGE2_CKPT_PATH):
-        self.checkpoint_path = checkpoint_path
+    def __init__(self, checkpoint_path: Path | None = None):
+        # None = prefer fine-tuned weights when present, else the pretrained base (re-checked on every reload).
+        self._explicit_path = checkpoint_path
+        self.checkpoint_path = checkpoint_path or STAGE2_CKPT_PATH
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.model: Math2DTransformer | None = None
         self.loaded = False
+        self.finetune_runs = 0  # fine-tune runs behind the weights in memory (0 = pretrained base)
+        self._seen: tuple | None = None
         self.reload()
 
-    def reload(self) -> bool:
-        if not self.checkpoint_path.exists():
-            self.model = None
-            self.loaded = False
-            return False
+    def _preferred_path(self) -> Path:
+        if self._explicit_path is not None:
+            return self._explicit_path
+        # Fine-tuned weights only if they were made from the current base checkpoint.
+        return select_checkpoint(STAGE2_CKPT_PATH, STAGE2_FINETUNED_CKPT_PATH)
 
-        ckpt = torch.load(self.checkpoint_path, map_location=self.device, weights_only=True)
+    def _disk_state(self) -> tuple:
+        """Which file should be served, and the (size, mtime) of it and of the base checkpoint."""
+        path = self._preferred_path()
+        return path, file_stamp(path), file_stamp(STAGE2_CKPT_PATH)
+
+    def needs_reload(self) -> bool:
+        """True if the files on disk changed since the last (re)load, or nothing is loaded.
+
+        Compares against what the last reload *looked at*, so a fine-tune that could not be loaded
+        is not retried on every call; it is retried once the file changes.
+        """
+        return not self.loaded or self._disk_state() != self._seen
+
+    def _load(self, path: Path) -> Math2DTransformer | None:
+        if not path.exists():
+            return None
+        ckpt = torch.load(path, map_location=self.device, weights_only=True)
         model = Math2DTransformer(
             vocab_size=len(ckpt.get("vocab", VOCAB)),
             d_model=int(ckpt.get("d_model", 256)),
@@ -161,10 +183,31 @@ class MathRecognizer2D:
         with torch.no_grad():
             dummy = torch.zeros(1, 1, IMG_H, IMG_W, device=self.device)
             _ = model.decode_greedy_batch(dummy, max_len=4)
+        return model
 
+    def _try_load(self, path: Path) -> Math2DTransformer | None:
+        try:
+            return self._load(path)
+        except Exception as exc:  # noqa: BLE001 - a corrupt/incompatible file must not take the app down
+            print(f"[recognizer_2d] Could not load {path.name}: {exc}", file=sys.stderr)
+            return None
+
+    def reload(self) -> bool:
+        self._seen = self._disk_state()
+        path = self._seen[0]
+        model = self._try_load(path)
+        if model is None and self._explicit_path is None and path != STAGE2_CKPT_PATH:
+            print(f"[recognizer_2d] Falling back to the base checkpoint {STAGE2_CKPT_PATH.name}.", file=sys.stderr)
+            path = STAGE2_CKPT_PATH
+            model = self._try_load(path)
+        if model is None and self.model is not None and self.checkpoint_path == path:
+            return self.loaded  # the file is unreadable right now (e.g. mid-write): keep serving what we have
+        state = read_finetune_state(path) if model is not None and path == STAGE2_FINETUNED_CKPT_PATH else None
+        self.checkpoint_path = path
+        self.finetune_runs = int((state or {}).get("runs", 0))
         self.model = model
-        self.loaded = True
-        return True
+        self.loaded = model is not None
+        return self.loaded
 
     def recognize_array(self, norm_2d: np.ndarray, beam_width: int = 4) -> tuple[str, list[dict], float]:
         """Run beam-search inference directly on an already normalized (96, 384) uint8 image."""

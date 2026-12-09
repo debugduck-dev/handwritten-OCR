@@ -24,6 +24,7 @@ import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader, Dataset
 
+from ml.finetune_state import discard_finetuned
 from ml.train import CHECKPOINT_DIR
 from ml_stage2.crohme_data import build_or_load_crohme
 from ml_stage2.model import Math2DTransformer
@@ -43,6 +44,9 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
 STAGE2_CKPT_PATH = CHECKPOINT_DIR / "math_2d_transformer.pt"
+# Fine-tuned weights live in a separate, git-ignored file so the pretrained base is never overwritten.
+# Delete it to revert to the base model.
+STAGE2_FINETUNED_CKPT_PATH = CHECKPOINT_DIR / "math_2d_transformer.finetuned.pt"
 STAGE2_METRICS_PATH = CHECKPOINT_DIR / "stage2_metrics.json"
 STAGE2_CURVES_PATH = CHECKPOINT_DIR / "stage2_curves.png"
 STAGE2_PREDICTIONS_PATH = CHECKPOINT_DIR / "stage2_predictions.png"
@@ -473,6 +477,12 @@ def train_stage2(
 
     total_sec = time.perf_counter() - t_all
     save_stage2_curves(history)
+
+    # Old fine-tuned weights belong to the previous base model. They would be ignored anyway (their
+    # sidecar records the old base's hash), but remove them once this run has written a new base.
+    if history and STAGE2_FINETUNED_CKPT_PATH.exists():
+        discard_finetuned(STAGE2_FINETUNED_CKPT_PATH)
+        print(f"[stage2] Removed stale fine-tuned weights -> {STAGE2_FINETUNED_CKPT_PATH}", flush=True)
 
     # Load best checkpoint and run full beam-search evaluation on held-out test set
     ckpt = torch.load(STAGE2_CKPT_PATH, map_location=device, weights_only=True)

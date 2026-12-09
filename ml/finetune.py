@@ -20,8 +20,17 @@ from torch.utils.data import DataLoader
 
 from ml.classes import CLASSES, NUM_CLASSES
 from ml.dataset import MathSymbolDataset, build_or_load_dataset, load_user_samples
+from ml.finetune_state import base_changed_reason, load_finetune_source, save_finetuned
 from ml.model import MathSymbolCNN
-from ml.train import METRICS_PATH, MODEL_PATH, evaluate
+from ml.train import FINETUNED_MODEL_PATH, MODEL_PATH, evaluate
+
+# Reject a fine-tune run if validation accuracy drops by more than this (absolute).
+MAX_VAL_ACC_DROP = 0.005
+
+
+def regression_gate_ok(before: float, after: float, max_drop: float) -> bool:
+    """True if a fine-tune run kept general accuracy within `max_drop` (absolute) of where it started."""
+    return after >= before - max_drop
 
 
 def finetune_on_user_samples(
@@ -63,8 +72,18 @@ def finetune_on_user_samples(
     user_loader = DataLoader(MathSymbolDataset(ux, uy, augment=False), batch_size=128)
 
     model = MathSymbolCNN(num_classes=NUM_CLASSES).to(device)
-    ckpt = torch.load(MODEL_PATH, map_location=device, weights_only=True)
-    model.load_state_dict(ckpt["model_state_dict"])
+    # Continue from previous fine-tuned weights if they belong to the current base; the pretrained
+    # base file is never written to.
+    src = load_finetune_source(MODEL_PATH, FINETUNED_MODEL_PATH, device)
+    try:
+        model.load_state_dict(src.checkpoint["model_state_dict"])
+    except (KeyError, RuntimeError):
+        if not src.continued:
+            raise
+        # The old fine-tune does not fit this model any more: start again from the base.
+        src = load_finetune_source(MODEL_PATH, FINETUNED_MODEL_PATH, device, allow_finetuned=False)
+        model.load_state_dict(src.checkpoint["model_state_dict"])
+    ckpt = src.checkpoint
 
     criterion = nn.CrossEntropyLoss(label_smoothing=0.03)
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
@@ -85,31 +104,8 @@ def finetune_on_user_samples(
     _, user_acc_after, _, _ = evaluate(model, user_loader, criterion, device)
     _, val_acc_after, _, _ = evaluate(model, val_loader, criterion, device)
 
-    # Atomically save updated weights (preserving temperature calibration)
-    tmp_path = MODEL_PATH.with_suffix(".pt.tmp")
-    torch.save(
-        {
-            "model_state_dict": model.state_dict(),
-            "classes": CLASSES,
-            "val_acc": val_acc_after,
-            "temperature": float(ckpt.get("temperature", 1.0)),
-            "finetuned": True,
-        },
-        tmp_path,
-    )
-    tmp_path.replace(MODEL_PATH)
-
     elapsed = round(time.perf_counter() - t0, 2)
-
-    # Update metrics.json if present
-    if METRICS_PATH.exists():
-        metrics = json.loads(METRICS_PATH.read_text(encoding="utf-8"))
-    else:
-        metrics = {}
-    metrics["best_val_acc"] = round(val_acc_after, 5)
-    metrics["user_samples_used"] = int(len(uy))
-    metrics["finetuned_runs"] = int(metrics.get("finetuned_runs", 0)) + 1
-    metrics["last_finetune"] = {
+    report = {
         "seconds": elapsed,
         "user_samples": int(len(uy)),
         "user_acc_before": round(user_acc_before, 4),
@@ -117,9 +113,39 @@ def finetune_on_user_samples(
         "val_acc_before": round(val_acc_before, 4),
         "val_acc_after": round(val_acc_after, 4),
     }
-    METRICS_PATH.write_text(json.dumps(metrics, indent=2), encoding="utf-8")
 
-    return metrics["last_finetune"]
+    # Regression gate: keep the current weights if general accuracy dropped too much.
+    if not regression_gate_ok(val_acc_before, val_acc_after, MAX_VAL_ACC_DROP):
+        return {
+            **report,
+            "accepted": False,
+            "reason": (
+                f"Validation accuracy fell from {val_acc_before:.2%} to {val_acc_after:.2%} "
+                f"(allowed drop {MAX_VAL_ACC_DROP:.2%}); the update was discarded."
+            ),
+        }
+
+    changed = base_changed_reason(MODEL_PATH, src.base_sha256)
+    if changed:
+        return {**report, "accepted": False, "reason": changed}
+
+    # Atomically save the updated weights (preserving temperature calibration) plus a git-ignored
+    # sidecar with the run count; the tracked metrics.json keeps describing the base model only.
+    state = save_finetuned(
+        {
+            "model_state_dict": model.state_dict(),
+            "classes": CLASSES,
+            "val_acc": val_acc_after,
+            "temperature": float(ckpt.get("temperature", 1.0)),
+            "finetuned": True,
+        },
+        FINETUNED_MODEL_PATH,
+        src.base_sha256,
+        report,
+        user_samples=int(len(uy)),
+        continued_from_finetune=src.continued,
+    )
+    return {**report, "accepted": True, "finetuned_runs": state["runs"]}
 
 
 if __name__ == "__main__":

@@ -20,6 +20,7 @@ import time
 from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
@@ -31,11 +32,15 @@ from torch.utils.data import DataLoader
 
 from ml.classes import CLASS_TO_DISPLAY, CLASSES, NUM_CLASSES
 from ml.dataset import MathSymbolDataset, build_or_load_dataset, load_user_samples
+from ml.finetune_state import discard_finetuned
 from ml.model import MathSymbolCNN
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 CHECKPOINT_DIR = BASE_DIR / "checkpoints"
 MODEL_PATH = CHECKPOINT_DIR / "math_cnn.pt"
+# Fine-tuned weights live in a separate, git-ignored file so the pretrained base is never overwritten.
+# Delete it to revert to the base model.
+FINETUNED_MODEL_PATH = CHECKPOINT_DIR / "math_cnn.finetuned.pt"
 METRICS_PATH = CHECKPOINT_DIR / "metrics.json"
 CONFUSION_PATH = CHECKPOINT_DIR / "confusion_matrix.png"
 CURVES_PATH = CHECKPOINT_DIR / "training_curves.png"
@@ -366,6 +371,11 @@ def train_model(
     )
     print(f"[train] Temperature calibration: T={temperature:.4f} (val NLL {val_nll_before:.4f} -> {val_nll_after:.4f})")
     print(f"[train] Saved weights -> {MODEL_PATH}")
+    if FINETUNED_MODEL_PATH.exists():
+        # Old fine-tuned weights belong to the previous base model (and would be ignored anyway,
+        # since their sidecar records the old base's hash); remove them and their sidecar.
+        discard_finetuned(FINETUNED_MODEL_PATH)
+        print(f"[train] Removed stale fine-tuned weights -> {FINETUNED_MODEL_PATH}")
     print(f"[train] Saved confusion matrix -> {CONFUSION_PATH}")
     return metrics
 

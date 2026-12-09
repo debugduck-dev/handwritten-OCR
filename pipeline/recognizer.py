@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import sys
 import threading
 import time
 from pathlib import Path
@@ -12,11 +13,13 @@ import numpy as np
 import torch
 
 from ml.classes import CLASS_TO_DISPLAY, CLASSES, IDX_TO_CLASS, NOISE_CLASS, NUM_CLASSES
+from ml.finetune_state import file_stamp, read_finetune_state, select_checkpoint
 from ml.model import MathSymbolCNN
 from ml.preprocess import IMG_SIZE, image_to_tensor
-from ml.train import MODEL_PATH
+from ml.train import FINETUNED_MODEL_PATH, MODEL_PATH
+from pipeline.safe_solve import solve_symbol_sequence_safe as solve_symbol_sequence
 from pipeline.segmenter import SegmentedSymbol, segment_expression
-from pipeline.solver import TokenSpec, beam_decode_line, detect_superscripts, solve_symbol_sequence
+from pipeline.solver import TokenSpec, beam_decode_line, detect_superscripts
 
 
 def _encode_png_b64(gray_uint8: np.ndarray) -> str:
@@ -42,34 +45,76 @@ def _make_tta_views(img_uint8: np.ndarray) -> list[np.ndarray]:
 class MathRecognizer:
     """Thread-safe wrapper around MathSymbolCNN with hot-reload, temperature calibration, and TTA."""
 
-    def __init__(self, checkpoint_path: Path = MODEL_PATH):
-        self.checkpoint_path = checkpoint_path
+    def __init__(self, checkpoint_path: Path | None = None):
+        # None = prefer fine-tuned weights when present, else the pretrained base (re-checked on every reload).
+        self._explicit_path = checkpoint_path
+        self.checkpoint_path = checkpoint_path or MODEL_PATH
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self._lock = threading.Lock()
         self.model = MathSymbolCNN(num_classes=NUM_CLASSES).to(self.device)
         self.temperature: float = 1.0
         self.loaded = False
+        self.finetune_runs = 0  # fine-tune runs behind the weights in memory (0 = pretrained base)
+        self._seen: tuple | None = None
         self.reload()
+
+    def _preferred_path(self) -> Path:
+        if self._explicit_path is not None:
+            return self._explicit_path
+        # Fine-tuned weights only if they were made from the current base checkpoint.
+        return select_checkpoint(MODEL_PATH, FINETUNED_MODEL_PATH)
+
+    def _disk_state(self) -> tuple:
+        """Which file should be served, and the (size, mtime) of it and of the base checkpoint."""
+        path = self._preferred_path()
+        return path, file_stamp(path), file_stamp(MODEL_PATH)
+
+    def needs_reload(self) -> bool:
+        """True if the files on disk changed since the last (re)load, or nothing is loaded.
+
+        Compares against what the last reload *looked at*, so a fine-tune that could not be loaded
+        is not retried on every call; it is retried once the file changes.
+        """
+        return not self.loaded or self._disk_state() != self._seen
+
+    def _load(self, path: Path) -> bool:
+        if not path.exists():
+            return False
+        ckpt = torch.load(path, map_location=self.device, weights_only=True)
+        ckpt_classes = ckpt.get("classes")
+        if ckpt_classes is not None and len(ckpt_classes) != NUM_CLASSES:
+            return False
+        self.model.load_state_dict(ckpt["model_state_dict"])
+        self.temperature = float(ckpt.get("temperature", 1.0))
+        self.model.eval()
+        # Warm up CUDA/cuDNN kernels once so the user's very first recognition is fast
+        with torch.no_grad():
+            _ = self.model(torch.zeros(1, 1, IMG_SIZE, IMG_SIZE, device=self.device))
+        return True
+
+    def _try_load(self, path: Path) -> bool:
+        try:
+            return self._load(path)
+        except Exception as exc:  # noqa: BLE001 - a corrupt/incompatible file must not take the app down
+            print(f"[recognizer] Could not load {path.name}: {exc}", file=sys.stderr)
+            return False
 
     def reload(self) -> bool:
         """Load (or hot-reload) weights and calibration temperature from disk."""
         with self._lock:
-            if not self.checkpoint_path.exists():
-                self.loaded = False
-                return False
-            ckpt = torch.load(self.checkpoint_path, map_location=self.device, weights_only=True)
-            ckpt_classes = ckpt.get("classes")
-            if ckpt_classes is not None and len(ckpt_classes) != NUM_CLASSES:
-                self.loaded = False
-                return False
-            self.model.load_state_dict(ckpt["model_state_dict"])
-            self.temperature = float(ckpt.get("temperature", 1.0))
-            self.model.eval()
-            # Warm up CUDA/cuDNN kernels once so the user's very first recognition is fast
-            with torch.no_grad():
-                _ = self.model(torch.zeros(1, 1, IMG_SIZE, IMG_SIZE, device=self.device))
-            self.loaded = True
-            return True
+            self._seen = self._disk_state()
+            path = self._seen[0]
+            loaded = self._try_load(path)
+            if not loaded and self._explicit_path is None and path != MODEL_PATH:
+                print(f"[recognizer] Falling back to the base checkpoint {MODEL_PATH.name}.", file=sys.stderr)
+                path = MODEL_PATH
+                loaded = self._try_load(path)
+            self.checkpoint_path = path
+            state = read_finetune_state(path) if loaded and path == FINETUNED_MODEL_PATH else None
+            self.finetune_runs = int((state or {}).get("runs", 0))
+            # Set last: requests running during a reload keep seeing the previous value until it is done.
+            self.loaded = loaded
+            return loaded
 
     @torch.no_grad()
     def classify_crops(
@@ -209,7 +254,7 @@ class MathRecognizer:
             line_groups: dict[int, list[int]] = {}
             for i, l_idx in enumerate(line_indices):
                 line_groups.setdefault(l_idx, []).append(i)
-            for pos_in_doc, (l_idx, idxs) in enumerate(line_groups.items()):
+            for pos_in_doc, idxs in enumerate(line_groups.values()):
                 l_top_k = [preds[i]["top_k"] for i in idxs]
                 l_sups = [sup_flags[i] for i in idxs]
                 best_cls, b_notes = beam_decode_line(

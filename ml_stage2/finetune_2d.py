@@ -21,11 +21,16 @@ import torch.nn as nn
 from torch.utils.data import DataLoader, TensorDataset
 
 from ml.dataset import DATA_DIR
+from ml.finetune import regression_gate_ok
+from ml.finetune_state import base_changed_reason, load_finetune_source, read_finetune_state, save_finetuned
 from ml_stage2.model import Math2DTransformer
 from ml_stage2.preprocess_2d import IMG_H, IMG_W, image_2d_to_tensor, normalize_2d_expression
 from ml_stage2.synth_2d import Stage2TrainDataset, build_glyph_banks, build_or_load_val_test
-from ml_stage2.train import STAGE2_CKPT_PATH, STAGE2_METRICS_PATH
-from ml_stage2.vocab import BOS_ID, EOS_ID, MAX_SEQ_LEN, PAD_ID, VOCAB, VOCAB_SIZE
+from ml_stage2.train import STAGE2_CKPT_PATH, STAGE2_FINETUNED_CKPT_PATH
+from ml_stage2.vocab import BOS_ID, EOS_ID, MAX_SEQ_LEN, PAD_ID, VOCAB
+
+# Reject a fine-tune run if validation token accuracy drops by more than this (absolute).
+MAX_VAL_TOK_DROP = 0.002
 
 USER_STAGE2_DIR: Path = DATA_DIR / "user_stage2_samples"
 
@@ -141,7 +146,10 @@ def finetune_stage2_on_user_samples(
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     use_bf16 = device.type == "cuda"
 
-    ckpt = torch.load(STAGE2_CKPT_PATH, map_location=device, weights_only=True)
+    # Continue from previous fine-tuned weights if they belong to the current base; the pretrained
+    # base file is never written to.
+    src = load_finetune_source(STAGE2_CKPT_PATH, STAGE2_FINETUNED_CKPT_PATH, device)
+    ckpt = src.checkpoint
     grid_width = int(ckpt.get("grid_width", 24))
     vocab_list = ckpt.get("vocab", VOCAB)
     model = Math2DTransformer(
@@ -155,6 +163,7 @@ def finetune_stage2_on_user_samples(
     model.load_state_dict(ckpt["model_state_dict"], strict=True)
 
     user_exact_before = _eval_user_exact(model, user_samples, device)
+    val_tok_before = _eval_val_tok_slice(model, device, limit=256)
 
     bank = build_glyph_banks(seed=42)
     replay_ds = Stage2TrainDataset(bank, epoch_size=replay_size, seed=7000)
@@ -200,7 +209,32 @@ def finetune_stage2_on_user_samples(
     user_exact_after = _eval_user_exact(model, user_samples, device)
     val_tok_after = _eval_val_tok_slice(model, device, limit=256)
 
-    torch.save(
+    stats = {
+        "seconds": round(time.perf_counter() - t0, 2),
+        "user_samples": len(user_samples),
+        "replay_samples": replay_size,
+        "epochs": epochs,
+        "user_exact_before": round(user_exact_before, 4),
+        "user_exact_after": round(user_exact_after, 4),
+        "val_tok_acc_before": round(val_tok_before, 5),
+        "val_tok_acc_after": round(val_tok_after, 5),
+    }
+
+    # Regression gate: keep the current weights if general accuracy dropped too much.
+    reason = None
+    if not regression_gate_ok(val_tok_before, val_tok_after, MAX_VAL_TOK_DROP):
+        reason = (
+            f"Validation token accuracy fell from {val_tok_before:.2%} to {val_tok_after:.2%} "
+            f"(allowed drop {MAX_VAL_TOK_DROP:.2%}); the update was discarded."
+        )
+    reason = reason or base_changed_reason(STAGE2_CKPT_PATH, src.base_sha256)
+    if reason:
+        prev_state = read_finetune_state(STAGE2_FINETUNED_CKPT_PATH) if src.continued else None
+        prev_runs = int((prev_state or {}).get("runs", 0))
+        return {**stats, "accepted": False, "reason": reason, "finetuned_runs": prev_runs}
+
+    # Atomic save plus a git-ignored sidecar with the run count (tracked metrics stay untouched).
+    state = save_finetuned(
         {
             "model_state_dict": model.state_dict(),
             "vocab": vocab_list,
@@ -211,25 +245,12 @@ def finetune_stage2_on_user_samples(
             "grid_width": grid_width,
             "best_val_expr_rate": ckpt.get("best_val_expr_rate"),
             "best_val_tok_acc": ckpt.get("best_val_tok_acc"),
+            "finetuned": True,
         },
-        STAGE2_CKPT_PATH,
+        STAGE2_FINETUNED_CKPT_PATH,
+        src.base_sha256,
+        stats,
+        user_samples=len(user_samples),
+        continued_from_finetune=src.continued,
     )
-
-    finetuned_runs = 1
-    if STAGE2_METRICS_PATH.exists():
-        metrics = json.loads(STAGE2_METRICS_PATH.read_text(encoding="utf-8"))
-        finetuned_runs = int(metrics.get("finetuned_runs", 0)) + 1
-        metrics["finetuned_runs"] = finetuned_runs
-        metrics["user_stage2_samples_used"] = len(user_samples)
-        STAGE2_METRICS_PATH.write_text(json.dumps(metrics, indent=2), encoding="utf-8")
-
-    return {
-        "seconds": round(time.perf_counter() - t0, 2),
-        "user_samples": len(user_samples),
-        "replay_samples": replay_size,
-        "epochs": epochs,
-        "user_exact_before": round(user_exact_before, 4),
-        "user_exact_after": round(user_exact_after, 4),
-        "val_tok_acc_after": round(val_tok_after, 5),
-        "finetuned_runs": finetuned_runs,
-    }
+    return {**stats, "accepted": True, "finetuned_runs": state["runs"]}
