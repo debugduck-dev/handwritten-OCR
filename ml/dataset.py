@@ -19,7 +19,6 @@ from __future__ import annotations
 import csv
 import math
 from pathlib import Path
-from typing import Tuple
 
 import cv2
 import numpy as np
@@ -59,13 +58,13 @@ HASYV2_LATEX_MAP: dict[str, str] = {
 
 def _draw_hand_stroke(
     canvas: np.ndarray,
-    p0: Tuple[float, float],
-    p1: Tuple[float, float],
+    p0: tuple[float, float],
+    p1: tuple[float, float],
     rng: np.random.Generator,
     thickness: int,
     bend: float = 0.08,
     tremor: float = 0.7,
-    ctrl_override: Tuple[float, float] | None = None,
+    ctrl_override: tuple[float, float] | None = None,
 ) -> None:
     """Draw a single human-like pen stroke from p0 to p1 using a jittered quadratic Bezier."""
     x0, y0 = p0
@@ -756,7 +755,7 @@ def build_or_load_dataset(
     }
 
 
-def load_user_samples() -> Tuple[np.ndarray, np.ndarray]:
+def load_user_samples() -> tuple[np.ndarray, np.ndarray]:
     """Load all user-corrected handwriting samples saved from the web UI."""
     xs, ys = [], []
     if not USER_SAMPLES_DIR.exists():
@@ -863,7 +862,7 @@ class MathSymbolDataset(Dataset):
     def __len__(self) -> int:
         return int(len(self.labels))
 
-    def __getitem__(self, idx: int) -> Tuple[torch.Tensor, int]:
+    def __getitem__(self, idx: int) -> tuple[torch.Tensor, int]:
         img = self.images[idx]
         if self.augment:
             img = augment_symbol(img, self._rng)
@@ -875,6 +874,7 @@ def save_sample_preview(data: dict[str, np.ndarray], out_path: Path | None = Non
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+
     from ml.classes import CLASS_TO_DISPLAY
 
     out_path = out_path or (DATA_DIR / "sample_grid.png")

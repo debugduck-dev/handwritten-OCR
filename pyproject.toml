@@ -1,18 +1,67 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "handwritten-math"
-version = "0.1.0"
-description = "Stage 1: Custom PyTorch CNN + Interactive Handwritten Math Recognizer & Solver"
+version = "0.3.5"
+description = "InkMath: handwritten math recognition (PyTorch 2D Vision-to-LaTeX Transformer + symbol CNN) with a SymPy solver and FastAPI studio"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
-    "torch",
-    "torchvision",
-    "numpy",
-    "pillow",
-    "opencv-python-headless",
-    "sympy",
-    "fastapi",
-    "uvicorn[standard]",
-    "python-multipart",
-    "matplotlib",
-    "scikit-learn",
+    "torch>=2.5",
+    "torchvision>=0.20",
+    "numpy>=2.0",
+    "pillow>=10.0",
+    "opencv-python-headless>=4.10",
+    "sympy>=1.13",
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "python-multipart>=0.0.9",
+    "matplotlib>=3.8",
+    "scikit-learn>=1.5",
+    "pyarrow>=15.0",  # reads the CROHME parquet files (ml_stage2/crohme_data.py)
 ]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "httpx2",  # required by fastapi.testclient
+    "ruff==0.17.6",  # keep in step with .pre-commit-config.yaml and CI
+    "pre-commit>=4.0",
+]
+
+# Several top-level packages sit side by side (a "flat layout"), so list them explicitly;
+# data/, checkpoints/ and tests/ are not packages.
+[tool.setuptools.packages.find]
+include = ["app*", "ml", "ml.*", "ml_stage2*", "pipeline*"]
+
+[tool.setuptools.package-data]
+app = ["static/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra --strict-markers"
+markers = [
+    "slow: needs the downloaded MNIST/HASYv2 datasets and takes minutes (deselect with -m 'not slow')",
+]
+filterwarnings = ["ignore::DeprecationWarning:torch.*"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+extend-exclude = ["data", "checkpoints", ".venv"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = [
+    "E501",  # long lines are left to the formatter's judgment
+    "B008",  # FastAPI's File()/Form()/Depends() defaults are idiomatic
+    "B905",  # zip(strict=...) not enforced: several layout loops pair sequences deliberately
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E402"]

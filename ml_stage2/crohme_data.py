@@ -183,7 +183,7 @@ def _extract_split(parquet_files: list[Path], split_name: str) -> tuple[list[np.
     return imgs, id_rows, total_rows
 
 
-def build_or_load_crohme(force_rebuild: bool = False) -> tuple[np.ndarray, np.ndarray, "Stage2FixedDataset"]:
+def build_or_load_crohme(force_rebuild: bool = False) -> tuple[np.ndarray, np.ndarray, Stage2FixedDataset]:
     """Download/cache CROHME-full and return `(train_images, train_ids, crohme_test_ds)`."""
     from ml_stage2.synth_2d import Stage2FixedDataset
 

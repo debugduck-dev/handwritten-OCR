@@ -150,8 +150,8 @@ def _should_merge_groups(
     x1a, y1a, x2a, y2a = g1["x0"], g1["y0"], g1["x1"], g1["y1"]
     x1b, y1b, x2b, y2b = g2["x0"], g2["y0"], g2["x1"], g2["y1"]
 
-    wa, ha = x2a - x1a, y2a - y1a
-    wb, hb = x2b - x1b, y2b - y1b
+    wa = x2a - x1a
+    wb = x2b - x1b
 
     overlap_x = min(x2a, x2b) - max(x1a, x1b)
     overlap_y = min(y2a, y2b) - max(y1a, y1b)

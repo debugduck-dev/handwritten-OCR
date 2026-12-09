@@ -1,0 +1,27 @@
+# Run `pre-commit install` once (it is in the dev dependency group) to lint and test on every commit.
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.6
+    hooks:
+      - id: ruff-check
+        args: [--fix]
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-added-large-files
+        args: [--maxkb=2048]  # model checkpoints are already committed; block new large files
+      - id: check-merge-conflict
+      - id: check-toml
+      - id: end-of-file-fixer
+        exclude: \.(json|png|pt)$
+      - id: trailing-whitespace
+        exclude: \.(json|png|pt)$
+  - repo: local
+    hooks:
+      - id: pytest-fast
+        name: pytest (fast tests)
+        # uv run uses the project's .venv, whatever `python` happens to be on PATH
+        entry: uv run --no-sync python -m pytest -q -m "not slow" -x
+        language: system
+        pass_filenames: false
+        types: [python]

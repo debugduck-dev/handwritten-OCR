@@ -3,12 +3,12 @@ r"""Automated test suite for Stage 2: Vocab, LaTeX->SymPy solver, 2D recognition
 from __future__ import annotations
 
 import os
-import sys
 
 os.environ.setdefault("MPLBACKEND", "Agg")
 
 import cv2
 import numpy as np
+import pytest
 
 from ml_stage2.synth_2d import build_glyph_banks, render_ast
 from ml_stage2.vocab import VOCAB_SIZE, decode_ids, encode_tokens, latex_to_tokens, tokens_to_latex
@@ -78,6 +78,7 @@ def _render_paper_png_bytes(img_white_on_black: np.ndarray) -> bytes:
     return buf.tobytes()
 
 
+@pytest.mark.slow
 def test_end_to_end_2d_recognition() -> None:
     from pipeline.recognizer_2d import MathRecognizer2D
 
@@ -129,10 +130,13 @@ def test_end_to_end_2d_recognition() -> None:
     print(f"  [PASS] End-to-end 2D Transformer recognition: {passed}/9 unseen test expressions passed")
 
 
+@pytest.mark.slow
 def test_fastapi_stage2_routes() -> None:
     import asyncio
     from io import BytesIO
+
     from fastapi import UploadFile
+
     from app.server import (
         SolveLatexRequest,
         Stage2FeedbackRequest,

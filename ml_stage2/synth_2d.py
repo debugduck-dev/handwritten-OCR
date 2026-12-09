@@ -658,7 +658,6 @@ def _concat_boxes(
     if len(boxes) == 1:
         return boxes[0]
 
-    unit = BASE_H * scale
     jitters = [float(rng.uniform(-2.0, 2.0) * scale) for _ in boxes]
     above = max(b.baseline_y - j for b, j in zip(boxes, jitters))
     below = max((b.h - b.baseline_y) + j for b, j in zip(boxes, jitters))

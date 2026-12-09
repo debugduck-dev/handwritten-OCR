@@ -7,6 +7,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+import pytest
 
 from ml.classes import CLASS_TO_IDX
 from ml.dataset import build_or_load_dataset, synthesize_operator
@@ -125,6 +126,7 @@ def test_solver_logic() -> None:
     print(f"[PASS] Solver logic ({len(cases) + 2}/{len(cases) + 2} cases, incl. superscripts, factoring & multi-line)")
 
 
+@pytest.mark.slow
 def test_end_to_end_pipeline() -> None:
     """Run full Canvas/Photo -> OpenCV Segmenter -> MathSymbolCNN -> SymPy tests."""
     ds = build_or_load_dataset()
@@ -220,13 +222,11 @@ def test_real_user_photo() -> None:
     """Optional test on a local notebook photo via HANDWRITTEN_MATH_TEST_PHOTO env var."""
     env_path = os.environ.get("HANDWRITTEN_MATH_TEST_PHOTO", "").strip()
     if not env_path:
-        print("[SKIP] Set HANDWRITTEN_MATH_TEST_PHOTO to test on a local notebook photo.")
-        return
+        pytest.skip("Set HANDWRITTEN_MATH_TEST_PHOTO to test on a local notebook photo.")
 
     photo_path = Path(env_path)
     if not photo_path.exists():
-        print(f"[SKIP] Photo not found: {photo_path}")
-        return
+        pytest.skip(f"Photo not found: {photo_path}")
 
     rec = MathRecognizer()
     img_bytes = photo_path.read_bytes()
