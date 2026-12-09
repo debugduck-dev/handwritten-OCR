@@ -467,7 +467,12 @@ function classDisplay(clsName) {
   return found ? found.display : clsName;
 }
 
+// Bumped whenever the result panel is reset or a new request replaces the one in flight, so a
+// late response from an older request never paints over newer content.
+let resultGeneration = 0;
+
 function resetResultUI() {
+  resultGeneration += 1;
   exprDisplay.textContent = "—";
   answerLabel.textContent = "SymPy Result";
   answerDisplay.textContent = "—";
@@ -707,6 +712,7 @@ async function runRecognition() {
   state.busy = true;
   btnRecognize.disabled = true;
   btnRecognize.textContent = "Recognizing…";
+  const generation = ++resultGeneration;
 
   try {
     const form = new FormData();
@@ -727,9 +733,10 @@ async function runRecognition() {
 
     const endpoint = state.engine === "stage2" ? "/api/recognize-2d" : "/api/recognize";
     const res = await fetch(endpoint, { method: "POST", body: form });
-    const data = await res.json();
+    const data = await readJson(res);
+    if (generation !== resultGeneration) return; // cleared or switched engine while waiting
     if (!res.ok) {
-      throw new Error(data.detail || "Recognition failed.");
+      throw new Error(errorDetail(data, `Recognition failed (HTTP ${res.status}).`));
     }
 
     state.lastResult = data;
@@ -752,15 +759,41 @@ async function runRecognition() {
       drawOverlayBoxes();
     }
   } catch (err) {
-    noticeStrip.className = "notice-strip is-error";
-    noticeStrip.textContent = err.message;
-    noticeStrip.hidden = false;
+    if (generation === resultGeneration) {
+      noticeStrip.className = "notice-strip is-error";
+      noticeStrip.textContent = err.message;
+      noticeStrip.hidden = false;
+    }
   } finally {
     state.busy = false;
     btnRecognize.disabled = false;
     btnRecognize.innerHTML =
       '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg> Recognize &amp; Solve';
   }
+}
+
+// Parse a JSON response body, tolerating empty or non-JSON bodies (e.g. a proxy error page).
+async function readJson(res) {
+  try {
+    return await res.json();
+  } catch {
+    return {};
+  }
+}
+
+// FastAPI's `detail` is a string for HTTP errors but a list of {msg, ...} for validation errors.
+function errorDetail(data, fallback) {
+  const d = data && data.detail;
+  if (Array.isArray(d)) return d.map((e) => (e && e.msg) || String(e)).join("; ") || fallback;
+  return (typeof d === "string" && d) || fallback;
+}
+
+// Replace the answer with an error, so a failed re-solve never leaves a stale result on screen.
+function showSolveError(message) {
+  answerLabel.textContent = "Parse Notice";
+  answerDisplay.textContent = message;
+  answerDisplay.classList.add("is-error");
+  decimalBadge.hidden = true;
 }
 
 let latexEditTimer = null;
@@ -775,16 +808,19 @@ latexEditInput.addEventListener("input", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ latex: val }),
       });
-      const data = await res.json();
+      const data = await readJson(res);
+      if (val !== latexEditInput.value) return; // a newer edit is already on its way
       if (res.ok) {
         renderSolveOutput(
           { ...data, tokens: state.lastResult?.tokens, avg_confidence: state.lastResult?.avg_confidence },
           state.lastResult?.inference_ms ?? null,
           true
         );
+      } else {
+        showSolveError(errorDetail(data, `Could not re-solve the edited LaTeX (HTTP ${res.status}).`));
       }
     } catch {
-      // Ignore transient edit errors
+      if (val === latexEditInput.value) showSolveError("Network error: the result may be out of date.");
     }
   }, 240);
 });
@@ -802,18 +838,22 @@ btnCopyLatex.addEventListener("click", async () => {
 
 async function reSolveFromEdits() {
   if (!state.editedTokens.length) return;
+  const generation = ++resultGeneration;
   try {
     const res = await fetch("/api/solve", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ tokens: state.editedTokens }),
     });
-    const data = await res.json();
+    const data = await readJson(res);
+    if (generation !== resultGeneration) return; // a newer edit, Clear or engine switch came first
     if (res.ok) {
       renderSolveOutput(data, state.lastResult?.inference_ms ?? null, false);
+    } else {
+      showSolveError(errorDetail(data, `Could not re-solve the edited symbols (HTTP ${res.status}).`));
     }
   } catch {
-    // Ignore transient network errors during rapid edits
+    if (generation === resultGeneration) showSolveError("Network error: the result may be out of date.");
   }
 }
 
@@ -828,15 +868,26 @@ btnSaveFeedback.addEventListener("click", async () => {
 
   btnSaveFeedback.disabled = true;
   try {
-    const res = await fetch("/api/feedback", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ samples }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || "Failed to save samples.");
-    updateSavedCount(data.user_sample_total);
-    showToast(`Saved ${data.saved} symbol${data.saved === 1 ? "" : "s"} to your handwriting dataset!`);
+    // The server caps samples per request (MAX_FEEDBACK_SAMPLES), so send long results in batches.
+    const BATCH = 128;
+    let saved = 0;
+    let total = null;
+    for (let start = 0; start < samples.length; start += BATCH) {
+      const res = await trainingFetch("/api/feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ samples: samples.slice(start, start + BATCH) }),
+      });
+      const data = await readJson(res);
+      if (!res.ok) {
+        const prefix = saved ? `Saved ${saved} symbols, then: ` : "";
+        throw new Error(prefix + errorDetail(data, "Failed to save samples."));
+      }
+      saved += data.saved;
+      total = data.user_sample_total;
+    }
+    updateSavedCount(total);
+    showToast(`Saved ${saved} symbol${saved === 1 ? "" : "s"} to your handwriting dataset!`);
     await loadModelInfo();
   } catch (err) {
     showToast(err.message);
@@ -853,18 +904,19 @@ async function runFinetune() {
   showToast("Fine-tuning MathSymbolCNN on your handwriting…", 6000);
 
   try {
-    const res = await fetch("/api/finetune", { method: "POST" });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || "Fine-tuning failed.");
+    const res = await trainingFetch("/api/finetune", { method: "POST" });
+    const data = await readJson(res);
+    if (!res.ok) throw new Error(errorDetail(data, "Fine-tuning failed."));
 
     const s = data.stats;
-    const msg =
-      `Fine-tuned in ${s.seconds}s on ${s.user_samples} saved symbols! ` +
-      `Your handwriting acc: ${(s.user_acc_before * 100).toFixed(1)}% → ${(s.user_acc_after * 100).toFixed(1)}% · ` +
-      `Val acc: ${(s.val_acc_after * 100).toFixed(2)}%`;
+    const msg = s.accepted === false
+      ? `Fine-tune not applied: ${s.reason} The previous weights are still in use.`
+      : `Fine-tuned in ${s.seconds}s on ${s.user_samples} saved symbols! ` +
+        `Your handwriting acc: ${(s.user_acc_before * 100).toFixed(1)}% → ${(s.user_acc_after * 100).toFixed(1)}% · ` +
+        `Val acc: ${(s.val_acc_after * 100).toFixed(2)}%`;
 
     const labReport = document.getElementById("finetune-report");
-    labReport.className = "notice-strip is-success";
+    labReport.className = s.accepted === false ? "notice-strip is-error" : "notice-strip is-success";
     labReport.textContent = msg;
     labReport.hidden = false;
 
@@ -883,6 +935,73 @@ async function runFinetune() {
 
 btnFinetune.addEventListener("click", runFinetune);
 btnFinetuneLab.addEventListener("click", runFinetune);
+
+// Training routes (save samples / fine-tune) may need an admin token when the server sets
+// INKMATH_ADMIN_TOKEN. The token is asked for once, kept in memory, and remembered in this
+// browser's localStorage when the browser allows it (it throws when site data is blocked).
+const ADMIN_TOKEN_KEY = "inkmathAdminToken";
+// HTTP header values must be printable ASCII; anything else makes fetch() throw before sending.
+const PRINTABLE_ASCII = /^[\x20-\x7E]+$/;
+let adminToken = null;
+let adminTokenLoaded = false;
+
+function setAdminToken(token) {
+  adminToken = token || null;
+  adminTokenLoaded = true;
+  try {
+    if (adminToken) localStorage.setItem(ADMIN_TOKEN_KEY, adminToken);
+    else localStorage.removeItem(ADMIN_TOKEN_KEY);
+  } catch {
+    // storage is blocked: the token lasts until the page is closed
+  }
+}
+
+function currentAdminToken() {
+  if (!adminTokenLoaded) {
+    adminTokenLoaded = true;
+    try {
+      adminToken = localStorage.getItem(ADMIN_TOKEN_KEY);
+    } catch {
+      adminToken = null;
+    }
+    if (adminToken && !PRINTABLE_ASCII.test(adminToken)) setAdminToken(null); // unusable; ask again on a 401
+  }
+  return adminToken;
+}
+
+async function trainingFetch(url, options = {}) {
+  const send = () => {
+    const headers = { ...(options.headers || {}) };
+    const token = currentAdminToken();
+    if (token) headers["X-Admin-Token"] = token;
+    return fetch(url, { ...options, headers });
+  };
+  let res = await send();
+  if (res.status === 401) {
+    setAdminToken(null); // the stored token (if any) was rejected
+    const entered = (window.prompt("This server needs an admin token to save samples or fine-tune:") || "").trim();
+    if (entered && !PRINTABLE_ASCII.test(entered)) {
+      // Thrown so the caller's error toast shows this, not the server's generic 401 message.
+      throw new Error("The admin token can only contain plain ASCII characters.");
+    }
+    if (entered) {
+      setAdminToken(entered);
+      res = await send();
+    }
+  }
+  return res;
+}
+
+function applyTrainingAvailability(enabled) {
+  const ids = [
+    "btn-save-feedback", "btn-finetune", "btn-finetune-lab",
+    "btn-s2-save-feedback", "btn-s2-finetune", "btn-s2-finetune-lab",
+  ];
+  for (const id of ids) {
+    const el = document.getElementById(id);
+    if (el) el.hidden = !enabled;
+  }
+}
 
 function updateSavedCount(total) {
   state.savedCount = total;
@@ -911,13 +1030,13 @@ btnS2SaveFeedback.addEventListener("click", async () => {
   }
   btnS2SaveFeedback.disabled = true;
   try {
-    const res = await fetch("/api/stage2-feedback", {
+    const res = await trainingFetch("/api/stage2-feedback", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ normalized_2d_b64: b64, latex }),
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || "Failed to save 2D sample.");
+    const data = await readJson(res);
+    if (!res.ok) throw new Error(errorDetail(data, "Failed to save 2D sample."));
     updateS2SavedCount(data.user_stage2_total || 0);
     showToast(`Saved 2D sample (${data.canonical_latex})!`);
     await loadModelInfo();
@@ -936,18 +1055,19 @@ async function runStage2Finetune() {
   showToast("Fine-tuning Stage 2 Transformer on your 2D handwriting…", 6500);
 
   try {
-    const res = await fetch("/api/stage2-finetune", { method: "POST" });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || "Stage 2 fine-tuning failed.");
+    const res = await trainingFetch("/api/stage2-finetune", { method: "POST" });
+    const data = await readJson(res);
+    if (!res.ok) throw new Error(errorDetail(data, "Stage 2 fine-tuning failed."));
 
     const s = data.stats;
-    const msg =
-      `Fine-tuned Stage 2 in ${s.seconds}s on ${s.user_samples} saved 2D expressions! ` +
-      `Your exact match: ${(s.user_exact_before * 100).toFixed(0)}% → ${(s.user_exact_after * 100).toFixed(0)}% · ` +
-      `Val token acc: ${(s.val_tok_acc_after * 100).toFixed(2)}%`;
+    const msg = s.accepted === false
+      ? `Stage 2 fine-tune not applied: ${s.reason} The previous weights are still in use.`
+      : `Fine-tuned Stage 2 in ${s.seconds}s on ${s.user_samples} saved 2D expressions! ` +
+        `Your exact match: ${(s.user_exact_before * 100).toFixed(0)}% → ${(s.user_exact_after * 100).toFixed(0)}% · ` +
+        `Val token acc: ${(s.val_tok_acc_after * 100).toFixed(2)}%`;
 
     const s2Report = document.getElementById("s2-finetune-report");
-    s2Report.className = "notice-strip is-success";
+    s2Report.className = s.accepted === false ? "notice-strip is-error" : "notice-strip is-success";
     s2Report.textContent = msg;
     s2Report.hidden = false;
 
@@ -1010,6 +1130,7 @@ async function loadModelInfo(initialBoot = false) {
     const res = await fetch("/api/model-info");
     const info = await res.json();
     cachedInfo = info;
+    applyTrainingAvailability(info.training_enabled !== false);
     state.stage1Loaded = Boolean(info.loaded);
     state.stage2Loaded = Boolean(info.stage2?.loaded);
     state.classes = info.classes || [];
@@ -1050,7 +1171,7 @@ async function loadModelInfo(initialBoot = false) {
     document.getElementById("s2-spec-input").textContent = `1×96×384 → ${visToks} tokens (12×${gridW})`;
     document.getElementById("s2-spec-device").textContent = m2.device || s2.device || "—";
     document.getElementById("s2-spec-beam").textContent = m2.beam_width ? `Beam Width = ${m2.beam_width}` : "Beam Width = 4";
-    document.getElementById("s2-spec-finetunes").textContent = String(s2.finetuned_runs ?? m2.finetuned_runs ?? 0);
+    document.getElementById("s2-spec-finetunes").textContent = String(s2.finetuned_runs ?? 0);
 
     const catBars = document.getElementById("stage2-cat-bars");
     catBars.innerHTML = "";
@@ -1095,7 +1216,7 @@ async function loadModelInfo(initialBoot = false) {
     document.getElementById("spec-split").textContent = m.train_samples
       ? `${m.train_samples.toLocaleString()} / ${m.val_samples.toLocaleString()} / ${m.test_samples.toLocaleString()}`
       : "—";
-    document.getElementById("spec-finetunes").textContent = String(m.finetuned_runs || 0);
+    document.getElementById("spec-finetunes").textContent = String(info.finetuned_runs ?? 0);
 
     const barsEl = document.getElementById("per-class-bars");
     barsEl.innerHTML = "";
