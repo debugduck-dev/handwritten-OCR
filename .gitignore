@@ -27,3 +27,6 @@ data/user_stage2_samples/
 *.tmp
 .DS_Store
 Thumbs.db
+
+# Training runs (python -m ml_stage2.train --run-name ...); promote a good one by hand
+checkpoints/experiments/
