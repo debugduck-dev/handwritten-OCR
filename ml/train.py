@@ -25,6 +25,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 from sklearn.metrics import confusion_matrix
 from torch.utils.data import DataLoader
 
@@ -72,6 +73,46 @@ def evaluate(
     avg_loss = total_loss / max(total_samples, 1)
     acc = total_correct / max(total_samples, 1)
     return avg_loss, acc, np.concatenate(all_preds), np.concatenate(all_targets)
+
+
+@torch.no_grad()
+def _collect_logits(
+    model: nn.Module,
+    loader: DataLoader,
+    device: torch.device,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    model.eval()
+    logits_list, targets_list = [], []
+    for images, targets in loader:
+        images = images.to(device, non_blocking=True)
+        logits_list.append(model(images).detach().cpu())
+        targets_list.append(targets.cpu())
+    return torch.cat(logits_list, dim=0), torch.cat(targets_list, dim=0)
+
+
+def fit_temperature(
+    model: nn.Module,
+    val_loader: DataLoader,
+    device: torch.device,
+) -> tuple[float, float, float]:
+    """Fit post-hoc Temperature Scaling scalar T on validation logits for calibrated confidence."""
+    logits, targets = _collect_logits(model, val_loader, device)
+    nll_before = float(F.cross_entropy(logits, targets).item())
+
+    log_temp = nn.Parameter(torch.zeros(1))
+    optimizer = torch.optim.LBFGS([log_temp], lr=0.05, max_iter=60)
+
+    def _closure() -> torch.Tensor:
+        optimizer.zero_grad()
+        temp = torch.exp(log_temp).clamp(0.25, 5.0)
+        loss = F.cross_entropy(logits / temp, targets)
+        loss.backward()
+        return loss
+
+    optimizer.step(_closure)
+    temperature = float(torch.exp(log_temp).clamp(0.25, 5.0).item())
+    nll_after = float(F.cross_entropy(logits / temperature, targets).item())
+    return round(temperature, 4), round(nll_before, 4), round(nll_after, 4)
 
 
 def save_plots(
@@ -258,10 +299,32 @@ def train_model(
 
     total_sec = time.perf_counter() - t_start
 
-    # Load best checkpoint and run final evaluation on untouched test set
+    # Load best checkpoint, calibrate temperature on validation set, and run final test evaluation
     ckpt = torch.load(MODEL_PATH, map_location=device, weights_only=True)
     model.load_state_dict(ckpt["model_state_dict"])
+
+    temperature, val_nll_before, val_nll_after = fit_temperature(model, val_loader, device)
+    torch.save(
+        {
+            "model_state_dict": model.state_dict(),
+            "classes": CLASSES,
+            "val_acc": best_val_acc,
+            "epoch": ckpt.get("epoch", epochs),
+            "temperature": temperature,
+        },
+        MODEL_PATH,
+    )
+
     test_loss, test_acc, y_pred, y_true = evaluate(model, test_loader, criterion, device)
+
+    is_real_test = data.get("is_real_test")
+    if is_real_test is not None and bool(np.any(is_real_test)):
+        real_mask = np.asarray(is_real_test, dtype=bool)
+        real_human_test_samples = int(real_mask.sum())
+        real_human_test_acc = round(float((y_pred[real_mask] == y_true[real_mask]).mean()), 5)
+    else:
+        real_human_test_samples = 0
+        real_human_test_acc = test_acc
 
     per_class_acc: dict[str, float] = {}
     for i, cls_name in enumerate(CLASSES):
@@ -271,13 +334,18 @@ def train_model(
     save_plots(history, y_true, y_pred)
 
     metrics = {
-        "architecture": "MathSymbolCNN (3-stage Residual ConvNet + Quadrant Pooling)",
+        "architecture": "MathSymbolCNN-SE (3-stage Residual + SE Attention + Quadrant Pooling)",
         "parameters": model.count_parameters(),
         "device": device_name,
         "classes": CLASSES,
         "train_samples": int(len(y_train)),
         "val_samples": int(len(y_val)),
         "test_samples": int(len(y_test)),
+        "real_human_test_samples": real_human_test_samples,
+        "real_human_test_acc": real_human_test_acc,
+        "temperature": temperature,
+        "val_nll_before": val_nll_before,
+        "val_nll_after": val_nll_after,
         "user_samples_used": int(user_count),
         "epochs": epochs,
         "train_seconds": round(total_sec, 2),
@@ -291,7 +359,12 @@ def train_model(
     METRICS_PATH.write_text(json.dumps(metrics, indent=2), encoding="utf-8")
 
     print(f"\n[train] Done in {total_sec:.1f}s!")
-    print(f"[train] Best Val Acc: {best_val_acc * 100:.2f}% | Final Test Acc: {test_acc * 100:.2f}%")
+    print(
+        f"[train] Best Val Acc: {best_val_acc * 100:.2f}% | "
+        f"Test Acc: {test_acc * 100:.2f}% | "
+        f"Real-Human Test Acc ({real_human_test_samples:,}): {real_human_test_acc * 100:.2f}%"
+    )
+    print(f"[train] Temperature calibration: T={temperature:.4f} (val NLL {val_nll_before:.4f} -> {val_nll_after:.4f})")
     print(f"[train] Saved weights -> {MODEL_PATH}")
     print(f"[train] Saved confusion matrix -> {CONFUSION_PATH}")
     return metrics

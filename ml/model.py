@@ -33,8 +33,29 @@ import torch.nn as nn
 from ml.classes import NUM_CLASSES
 
 
+class SEBlock(nn.Module):
+    """Squeeze-and-Excitation channel attention: re-weights feature maps per symbol."""
+
+    def __init__(self, channels: int, reduction: int = 8):
+        super().__init__()
+        hidden = max(4, channels // reduction)
+        self.squeeze = nn.AdaptiveAvgPool2d(1)
+        self.excite = nn.Sequential(
+            nn.Linear(channels, hidden, bias=False),
+            nn.ReLU(inplace=True),
+            nn.Linear(hidden, channels, bias=False),
+            nn.Sigmoid(),
+        )
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        b, c, _, _ = x.shape
+        scale = self.squeeze(x).view(b, c)
+        scale = self.excite(scale).view(b, c, 1, 1)
+        return x * scale
+
+
 class ConvResidualBlock(nn.Module):
-    """Two 3x3 convolutions with BatchNorm, ReLU, and a residual skip connection."""
+    """Two 3x3 convolutions with BatchNorm, SE attention, ReLU, and a skip connection."""
 
     def __init__(self, in_ch: int, out_ch: int, dropout2d: float = 0.0):
         super().__init__()
@@ -42,6 +63,7 @@ class ConvResidualBlock(nn.Module):
         self.bn1 = nn.BatchNorm2d(out_ch)
         self.conv2 = nn.Conv2d(out_ch, out_ch, kernel_size=3, padding=1, bias=False)
         self.bn2 = nn.BatchNorm2d(out_ch)
+        self.se = SEBlock(out_ch, reduction=8)
         self.act = nn.ReLU(inplace=True)
 
         # If channel count changes, project the skip connection with a 1x1 conv
@@ -59,7 +81,7 @@ class ConvResidualBlock(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         identity = self.shortcut(x)
         out = self.act(self.bn1(self.conv1(x)))
-        out = self.bn2(self.conv2(out))
+        out = self.se(self.bn2(self.conv2(out)))
         out = self.act(out + identity)
         out = self.pool(out)
         out = self.drop(out)

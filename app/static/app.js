@@ -701,10 +701,16 @@ async function loadModelInfo() {
       text.textContent = "Not trained yet";
     }
 
-    document.getElementById("spec-arch").textContent = m.architecture || "MathSymbolCNN";
+    document.getElementById("spec-arch").textContent = m.architecture || "MathSymbolCNN-SE";
     document.getElementById("spec-params").textContent = m.parameters ? m.parameters.toLocaleString() : "—";
     document.getElementById("spec-test-acc").textContent = m.test_acc ? `${(m.test_acc * 100).toFixed(2)}%` : "—";
+    document.getElementById("spec-real-acc").textContent = m.real_human_test_acc
+      ? `${(m.real_human_test_acc * 100).toFixed(2)}% (${(m.real_human_test_samples || 0).toLocaleString()})`
+      : "—";
     document.getElementById("spec-val-acc").textContent = m.best_val_acc ? `${(m.best_val_acc * 100).toFixed(2)}%` : "—";
+    document.getElementById("spec-cal-tta").textContent = m.temperature
+      ? `T = ${Number(m.temperature).toFixed(2)} · 5-view TTA`
+      : "5-view TTA";
     document.getElementById("spec-device").textContent = m.device || info.device;
     document.getElementById("spec-split").textContent = m.train_samples
       ? `${m.train_samples.toLocaleString()} / ${m.val_samples.toLocaleString()} / ${m.test_samples.toLocaleString()}`

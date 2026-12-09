@@ -6,6 +6,7 @@ __pycache__/
 
 # Regenerable raw/cached datasets (~65 MB; run `python -m ml.dataset` to rebuild)
 data/mnist/
+data/hasyv2/
 data/*.npz
 
 # Personal handwriting feedback samples

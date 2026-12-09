@@ -13,6 +13,7 @@ Lesson note — Neural Perception + Symbolic Reasoning:
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Sequence
 
@@ -23,7 +24,7 @@ from sympy.parsing.sympy_parser import (
     standard_transformations,
 )
 
-from ml.classes import CLASS_TO_DISPLAY, CLASS_TO_TOKEN, DIGIT_CLASSES, VARIABLE_CLASSES
+from ml.classes import CLASS_TO_DISPLAY, CLASS_TO_TOKEN, DIGIT_CLASSES, NOISE_CLASS, VARIABLE_CLASSES
 
 TRANSFORMS = standard_transformations + (implicit_multiplication_application,)
 X_SYM = sp.Symbol("x")
@@ -516,7 +517,7 @@ def solve_symbol_sequence(raw_input: Sequence[str | TokenSpec | dict]) -> SolveR
             notes=[],
         )
 
-    # Normalize input into TokenSpec list
+    # Normalize input into TokenSpec list while keeping original indices for noise alignment
     tokens: list[TokenSpec] = []
     for item in raw_input:
         if isinstance(item, TokenSpec):
@@ -532,39 +533,56 @@ def solve_symbol_sequence(raw_input: Sequence[str | TokenSpec | dict]) -> SolveR
         else:
             tokens.append(TokenSpec(str(item), 0, False))
 
-    # Group tokens by line_index in order of appearance
+    resolved_all: list[str] = [t.class_name for t in tokens]
+
+    # Group non-noise tokens by line_index in order of appearance
     line_order: list[int] = []
-    lines_map: dict[int, list[TokenSpec]] = {}
-    for tok in tokens:
+    lines_map: dict[int, list[tuple[int, TokenSpec]]] = {}
+    for orig_idx, tok in enumerate(tokens):
+        if tok.class_name == NOISE_CLASS:
+            continue
         if tok.line_index not in lines_map:
             line_order.append(tok.line_index)
             lines_map[tok.line_index] = []
-        lines_map[tok.line_index].append(tok)
+        lines_map[tok.line_index].append((orig_idx, tok))
+
+    if not line_order:
+        return SolveResult(
+            resolved_classes=resolved_all,
+            display_expression="",
+            sympy_expression="",
+            kind="empty",
+            result_text="",
+            exact_latex="",
+            notes=["All detected regions were marked as non-math noise."],
+        )
 
     # Disambiguate 'mul' vs 'x' per line so line boundaries act as natural resets
     notes: list[str] = []
-    resolved_all: list[str] = []
     line_displays: list[str] = []
+    clean_lines: dict[int, list[TokenSpec]] = {}
     for l_idx in line_order:
-        line_toks = lines_map[l_idx]
+        indexed_toks = lines_map[l_idx]
+        line_toks = [t for _, t in indexed_toks]
         line_cls = [t.class_name for t in line_toks]
         line_sups = [t.is_superscript for t in line_toks]
         res_cls, l_notes = disambiguate_mul_vs_x(line_cls, is_superscripts=line_sups)
         notes.extend(l_notes)
-        for t, rc in zip(line_toks, res_cls):
+        for (orig_idx, t), rc in zip(indexed_toks, res_cls):
             t.class_name = rc
-            resolved_all.append(rc)
+            resolved_all[orig_idx] = rc
+        clean_lines[l_idx] = line_toks
         line_displays.append(_line_to_display(line_toks))
 
     full_display = "\n".join(line_displays)
 
     # Single-line case
     if len(line_order) == 1:
-        return _solve_single_line(lines_map[line_order[0]], resolved_all, full_display, notes)
+        return _solve_single_line(clean_lines[line_order[0]], resolved_all, full_display, notes)
 
     # Multi-line case: check if Line 2 starts with '=' (algebraic derivation step!)
-    line0 = lines_map[line_order[0]]
-    line1 = lines_map[line_order[1]]
+    line0 = clean_lines[line_order[0]]
+    line1 = clean_lines[line_order[1]]
     if len(line_order) >= 2 and line1 and line1[0].class_name == "eq":
         try:
             s0 = _line_to_sympy_str(line0, notes, "Line 1")
@@ -603,7 +621,7 @@ def solve_symbol_sequence(raw_input: Sequence[str | TokenSpec | dict]) -> SolveR
     results_txt: list[str] = []
     sympy_exprs: list[str] = []
     for k, l_idx in enumerate(line_order):
-        sub = _solve_single_line(lines_map[l_idx], resolved_all, line_displays[k], notes)
+        sub = _solve_single_line(clean_lines[l_idx], resolved_all, line_displays[k], notes)
         if sub.error:
             return SolveResult(
                 resolved_classes=resolved_all,
@@ -627,3 +645,141 @@ def solve_symbol_sequence(raw_input: Sequence[str | TokenSpec | dict]) -> SolveR
         exact_latex="",
         notes=notes,
     )
+
+
+def _is_line_syntax_valid(
+    classes: list[str],
+    sups: Sequence[bool],
+    is_continuation_line: bool = False,
+) -> bool:
+    """Return True if a candidate symbol sequence is syntactically valid SymPy algebra."""
+    if not classes:
+        return False
+
+    res_cls, _ = disambiguate_mul_vs_x(list(classes), is_superscripts=sups)
+    work_cls = list(res_cls)
+    work_sups = list(sups)
+
+    # Allow continuation lines like '= 6xy(2x - 3y'
+    if is_continuation_line and work_cls and work_cls[0] == "eq":
+        work_cls = work_cls[1:]
+        work_sups = work_sups[1:]
+        if not work_cls:
+            return False
+
+    # Allow optional trailing '=' on single line
+    if work_cls and work_cls[-1] == "eq" and work_cls.count("eq") == 1:
+        work_cls = work_cls[:-1]
+        work_sups = work_sups[:-1]
+        if not work_cls:
+            return False
+
+    if work_cls.count("eq") > 1:
+        return False
+
+    bin_ops = {"add", "mul", "div", "eq"}
+    all_ops = {"add", "sub", "mul", "div", "eq"}
+
+    # Check leading/trailing/adjacent operators & balanced parentheses
+    if work_cls[0] in bin_ops or work_cls[-1] in all_ops or work_cls[-1] == "lparen":
+        return False
+
+    open_cnt = 0
+    for i, c in enumerate(work_cls):
+        if work_sups[i]:
+            continue
+        if c == "lparen":
+            open_cnt += 1
+        elif c == "rparen":
+            open_cnt -= 1
+            if open_cnt < 0:
+                return False
+
+        if i > 0 and not work_sups[i - 1]:
+            prev = work_cls[i - 1]
+            if c in bin_ops and prev in (all_ops | {"lparen"}):
+                return False
+            if c == "sub" and prev in ("add", "sub", "mul", "div"):
+                return False
+            if c == "rparen" and prev in (all_ops | {"lparen"}):
+                return False
+
+    toks = [TokenSpec(c, 0, bool(s)) for c, s in zip(work_cls, work_sups)]
+    sympy_str = _line_to_sympy_str(toks, [])
+    if not sympy_str:
+        return False
+
+    try:
+        if "=" in sympy_str:
+            parts = sympy_str.split("=")
+            if len(parts) != 2 or not parts[0].strip() or not parts[1].strip():
+                return False
+            parse_expr(parts[0], local_dict=LOCAL_DICT, transformations=TRANSFORMS)
+            parse_expr(parts[1], local_dict=LOCAL_DICT, transformations=TRANSFORMS)
+        else:
+            parse_expr(sympy_str, local_dict=LOCAL_DICT, transformations=TRANSFORMS)
+        return True
+    except Exception:
+        return False
+
+
+def beam_decode_line(
+    line_top_k: list[list[dict]],
+    line_sups: Sequence[bool],
+    beam_width: int = 16,
+    is_continuation_line: bool = False,
+) -> tuple[list[str], list[str]]:
+    """Use top-k CNN probabilities + SymPy syntax checks to rescue low-confidence errors."""
+    if not line_top_k:
+        return [], []
+
+    # Build greedy baseline (replacing top-1 'noise' with highest non-noise candidate if present)
+    greedy: list[str] = []
+    top1_confs: list[float] = []
+    for cands in line_top_k:
+        non_noise = [c for c in cands if c["class_name"] != NOISE_CLASS]
+        pick = non_noise[0] if (cands[0]["class_name"] == NOISE_CLASS and non_noise) else cands[0]
+        greedy.append(pick["class_name"])
+        top1_confs.append(float(pick["confidence"]))
+
+    if _is_line_syntax_valid(greedy, line_sups, is_continuation_line=is_continuation_line):
+        return greedy, []
+
+    # Expand up to top-3 non-noise alternatives ONLY on the 5 most uncertain positions (< 0.85)
+    uncertain = sorted(
+        [i for i, conf in enumerate(top1_confs) if conf < 0.85],
+        key=lambda i: top1_confs[i],
+    )[:5]
+    if not uncertain:
+        return greedy, []
+    uncertain_set = set(uncertain)
+
+    beams: list[tuple[float, list[str]]] = [(0.0, [])]
+    for i, cands in enumerate(line_top_k):
+        if i in uncertain_set:
+            options = [c for c in cands if c["class_name"] != NOISE_CLASS and float(c["confidence"]) >= 0.03][:3]
+            if not options:
+                options = [{"class_name": greedy[i], "confidence": top1_confs[i]}]
+        else:
+            options = [{"class_name": greedy[i], "confidence": top1_confs[i]}]
+
+        next_beams: list[tuple[float, list[str]]] = []
+        for score, seq in beams:
+            for opt in options:
+                p = max(float(opt["confidence"]), 1e-6)
+                next_beams.append((score + math.log(p), seq + [opt["class_name"]]))
+        next_beams.sort(key=lambda b: b[0], reverse=True)
+        beams = next_beams[:beam_width]
+
+    for _, seq in beams:
+        if _is_line_syntax_valid(seq, line_sups, is_continuation_line=is_continuation_line):
+            notes = []
+            for idx, (g_cls, b_cls) in enumerate(zip(greedy, seq)):
+                if g_cls != b_cls:
+                    notes.append(
+                        f"Beam search rescued Symbol #{idx + 1} "
+                        f"('{CLASS_TO_DISPLAY[g_cls]}' → '{CLASS_TO_DISPLAY[b_cls]}') for valid syntax."
+                    )
+            return seq, notes
+
+    return greedy, []

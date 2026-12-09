@@ -85,13 +85,14 @@ def finetune_on_user_samples(
     _, user_acc_after, _, _ = evaluate(model, user_loader, criterion, device)
     _, val_acc_after, _, _ = evaluate(model, val_loader, criterion, device)
 
-    # Atomically save updated weights
+    # Atomically save updated weights (preserving temperature calibration)
     tmp_path = MODEL_PATH.with_suffix(".pt.tmp")
     torch.save(
         {
             "model_state_dict": model.state_dict(),
             "classes": CLASSES,
             "val_acc": val_acc_after,
+            "temperature": float(ckpt.get("temperature", 1.0)),
             "finetuned": True,
         },
         tmp_path,

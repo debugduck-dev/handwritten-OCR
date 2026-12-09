@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>InkMath — Stage 1.5 Handwritten Math CNN</title>
+  <title>InkMath — Stage 1.8 Handwritten Math CNN</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -22,7 +22,7 @@
         </span>
         <span class="brand-name">InkMath</span>
         <span class="brand-sep" aria-hidden="true">/</span>
-        <span class="brand-stage">Stage 1.5 CNN</span>
+        <span class="brand-stage">Stage 1.8 CNN</span>
       </div>
 
       <nav class="mode-tabs" role="tablist" aria-label="Workspace views">
@@ -157,7 +157,9 @@
           <div class="spec-item"><dt>Architecture</dt><dd id="spec-arch">—</dd></div>
           <div class="spec-item"><dt>Trainable Parameters</dt><dd id="spec-params" class="mono">—</dd></div>
           <div class="spec-item"><dt>Test Accuracy</dt><dd id="spec-test-acc" class="mono">—</dd></div>
+          <div class="spec-item"><dt>Real-Human Test Acc</dt><dd id="spec-real-acc" class="mono">—</dd></div>
           <div class="spec-item"><dt>Best Val Accuracy</dt><dd id="spec-val-acc" class="mono">—</dd></div>
+          <div class="spec-item"><dt>Calibration &amp; TTA</dt><dd id="spec-cal-tta" class="mono">—</dd></div>
           <div class="spec-item"><dt>Training Device</dt><dd id="spec-device" class="mono">—</dd></div>
           <div class="spec-item"><dt>Dataset Split</dt><dd id="spec-split" class="mono">—</dd></div>
           <div class="spec-item"><dt>Saved User Samples</dt><dd id="spec-user-samples" class="mono">0</dd></div>
@@ -168,7 +170,7 @@
       <div id="finetune-report" class="notice-strip" hidden></div>
 
       <div class="lab-block">
-        <h2>Per-Class Test Accuracy (19 Symbols)</h2>
+        <h2>Per-Class Test Accuracy (20 Symbols)</h2>
         <p class="section-desc">Each bar shows accuracy on untouched test images. Watch for classes that share visual traits (like <span class="mono">1</span> vs <span class="mono">(</span>, or <span class="mono">×</span> vs <span class="mono">x</span>).</p>
         <div id="per-class-bars" class="per-class-bars"></div>
       </div>
@@ -187,16 +189,16 @@
             <h3>Test-Set Confusion Matrix</h3>
             <p>Diagonal cells are correct predictions; off-diagonal numbers pinpoint exact pairs the CNN confused.</p>
           </figcaption>
-          <img id="img-confusion" src="/artifacts/confusion_matrix.png" alt="Confusion matrix across 19 handwritten math classes" />
+          <img id="img-confusion" src="/artifacts/confusion_matrix.png" alt="Confusion matrix across 20 handwritten math classes" />
         </figure>
       </div>
 
       <figure class="artifact-panel artifact-wide">
         <figcaption>
           <h3>Training Data Preview (Normalized 32×32 Input Tiles)</h3>
-          <p>Real MNIST digits (0–9) paired with Bezier stroke-synthesized operators, all passed through the same aspect-preserving normalizer as live drawings.</p>
+          <p>Real MNIST digits (0–9) + real HASYv2 handwritten math symbols + Bezier stroke operators and synthetic clutter (<span class="mono">noise</span>), all normalized to 32×32.</p>
         </figcaption>
-        <img id="img-samples" src="/artifacts/sample_grid.png" alt="Grid of normalized 32x32 training samples across all 19 classes" />
+        <img id="img-samples" src="/artifacts/sample_grid.png" alt="Grid of normalized 32x32 training samples across all 20 classes" />
       </figure>
     </section>
   </main>

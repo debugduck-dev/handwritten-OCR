@@ -11,7 +11,7 @@ import numpy as np
 from ml.classes import CLASS_TO_IDX
 from ml.dataset import build_or_load_dataset, synthesize_operator
 from pipeline.recognizer import MathRecognizer
-from pipeline.solver import TokenSpec, solve_symbol_sequence
+from pipeline.solver import TokenSpec, beam_decode_line, solve_symbol_sequence
 
 
 def render_handwritten_equation(
@@ -171,7 +171,7 @@ def test_fastapi_routes() -> None:
 
     info = model_info()
     assert info["loaded"] is True
-    assert len(info["classes"]) == 19
+    assert len(info["classes"]) == 20
 
     solved = solve_override(SolveRequest(classes=["2", "x", "add", "5", "eq", "1", "3"]))
     assert solved["result_text"] == "x = 4"
@@ -193,6 +193,27 @@ def test_fastapi_routes() -> None:
         assert str(art.path).endswith(art_name)
 
     print("[PASS] FastAPI route handlers (/, /api/model-info, /api/solve, /artifacts/*)")
+
+
+def test_beam_search_and_noise() -> None:
+    """Verify syntax-guided beam search rescues low-conf errors and 'noise' tokens are skipped."""
+    # Simulated uncertain '=' (0.52) vs '+' (0.35) in "2 ? 5 = 7" -> beam search rescues "2 + 5 = 7"
+    fake_top_k = [
+        [{"class_name": "2", "confidence": 0.96}, {"class_name": "3", "confidence": 0.02}],
+        [{"class_name": "eq", "confidence": 0.52}, {"class_name": "add", "confidence": 0.35}, {"class_name": "7", "confidence": 0.05}],
+        [{"class_name": "5", "confidence": 0.95}, {"class_name": "3", "confidence": 0.02}],
+        [{"class_name": "eq", "confidence": 0.94}, {"class_name": "sub", "confidence": 0.03}],
+        [{"class_name": "7", "confidence": 0.96}, {"class_name": "1", "confidence": 0.02}],
+    ]
+    best_cls, notes = beam_decode_line(fake_top_k, [False] * 5)
+    assert best_cls == ["2", "add", "5", "eq", "7"], f"Expected beam rescue to '+', got {best_cls}"
+    assert notes, "Expected a beam search rescue note"
+
+    # Noise tokens inside a sequence are safely ignored while keeping resolved_classes aligned
+    res_noise = solve_symbol_sequence(["noise", "3", "add", "4", "noise"])
+    assert res_noise.result_text == "7"
+    assert res_noise.resolved_classes == ["noise", "3", "add", "4", "noise"]
+    print("[PASS] Beam search rescue & 'noise' token handling")
 
 
 def test_real_user_photo() -> None:
@@ -237,7 +258,8 @@ def test_real_user_photo() -> None:
 
 if __name__ == "__main__":
     test_solver_logic()
+    test_beam_search_and_noise()
     test_end_to_end_pipeline()
     test_fastapi_routes()
     test_real_user_photo()
-    print("\nAll Stage 1.5 tests passed!")
+    print("\nAll Stage 1.8 tests passed!")

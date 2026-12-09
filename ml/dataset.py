@@ -16,6 +16,7 @@ Lesson note — Data is Half of Machine Learning:
 
 from __future__ import annotations
 
+import csv
 import math
 from pathlib import Path
 from typing import Tuple
@@ -26,13 +27,30 @@ import torch
 from torch.utils.data import Dataset
 from torchvision import datasets
 
-from ml.classes import CLASS_TO_IDX, CLASSES, NUM_CLASSES
+from ml.classes import CLASS_TO_IDX, CLASSES, NOISE_CLASS, NUM_CLASSES
 from ml.preprocess import IMG_SIZE, image_to_tensor, normalize_symbol_crop
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = BASE_DIR / "data"
-CACHE_PATH = DATA_DIR / "stage1_5_dataset_19cls_32x32.npz"
+CACHE_PATH = DATA_DIR / "stage1_8_dataset_20cls_32x32.npz"
 USER_SAMPLES_DIR = DATA_DIR / "user_samples"
+HASYV2_DIR = DATA_DIR / "hasyv2"
+
+# Precomputed pixel coordinate grid for fast elastic deformation in augment_symbol
+_GRID_Y, _GRID_X = np.mgrid[0:IMG_SIZE, 0:IMG_SIZE].astype(np.float32)
+
+HASYV2_LATEX_MAP: dict[str, str] = {
+    **{str(d): str(d) for d in range(10)},
+    "+": "add",
+    "-": "sub",
+    r"\times": "mul",
+    r"\div": "div",
+    "(": "lparen",
+    ")": "rparen",
+    "=": "eq",
+    "x": "x",
+    "y": "y",
+}
 
 
 # ---------------------------------------------------------------------------
@@ -456,8 +474,114 @@ def synthesize_operator(label: str, rng: np.random.Generator) -> np.ndarray:
     return normalize_symbol_crop(canvas, normalize_stroke=False)
 
 
+def synthesize_noise(rng: np.random.Generator) -> np.ndarray:
+    """Synthesize realistic non-math clutter/smudges/fragments for the 'noise' reject class."""
+    size = 96
+    canvas = np.zeros((size, size), dtype=np.uint8)
+    style = rng.random()
+
+    if style < 0.25:
+        # 1. Amorphous smudge / thick irregular filled blobs
+        n_blobs = int(rng.integers(2, 6))
+        cx, cy = rng.uniform(28, 68), rng.uniform(28, 68)
+        for _ in range(n_blobs):
+            bx = int(round(cx + rng.uniform(-18, 18)))
+            by = int(round(cy + rng.uniform(-18, 18)))
+            rx = int(rng.integers(6, 20))
+            ry = int(rng.integers(6, 20))
+            ang = float(rng.uniform(0, 180))
+            cv2.ellipse(canvas, (bx, by), (rx, ry), ang, 0, 360, 255, thickness=-1, lineType=cv2.LINE_AA)
+        if rng.random() < 0.5:
+            canvas = cv2.GaussianBlur(canvas, (7, 7), rng.uniform(1.0, 2.2))
+
+    elif style < 0.45:
+        # 2. Thin ruled-line / notebook-margin streaks (multiple or dashed lines)
+        n_lines = int(rng.integers(2, 5))
+        base_ang = rng.uniform(-0.35, 0.35)
+        for k in range(n_lines):
+            y_off = 18 + k * rng.uniform(12, 20)
+            p0 = (rng.uniform(4, 22), y_off + math.sin(base_ang) * -20)
+            p1 = (rng.uniform(74, 92), y_off + math.sin(base_ang) * 20)
+            _draw_hand_stroke(canvas, p0, p1, rng, thickness=int(rng.integers(2, 5)), bend=0.04, tremor=0.35)
+
+    elif style < 0.65:
+        # 3. Pen-barrel / corner wedge block touching an edge
+        pts = np.array([
+            [rng.uniform(5, 30), rng.uniform(5, 30)],
+            [rng.uniform(60, 90), rng.uniform(5, 35)],
+            [rng.uniform(65, 92), rng.uniform(50, 88)],
+            [rng.uniform(8, 35), rng.uniform(45, 85)],
+        ], dtype=np.int32)
+        cv2.fillPoly(canvas, [pts], 255, lineType=cv2.LINE_AA)
+
+    elif style < 0.85:
+        # 4. Tangled random scribble loops & multi-dot dust clusters
+        if rng.random() < 0.6:
+            pts = []
+            x, y = rng.uniform(24, 72), rng.uniform(24, 72)
+            for _ in range(int(rng.integers(6, 13))):
+                x = float(np.clip(x + rng.uniform(-22, 22), 8, 88))
+                y = float(np.clip(y + rng.uniform(-22, 22), 8, 88))
+                pts.append([int(round(x)), int(round(y))])
+            cv2.polylines(canvas, [np.array(pts, dtype=np.int32)], False, 255, int(rng.integers(3, 8)), cv2.LINE_AA)
+        else:
+            for _ in range(int(rng.integers(5, 14))):
+                _draw_dot(canvas, rng.uniform(14, 82), rng.uniform(14, 82), rng, rng.uniform(2.5, 6.0))
+
+    else:
+        # 5. Clipped partial corner fragment of a random operator (hard negative)
+        op = str(rng.choice(["add", "mul", "div", "eq", "x", "y"]))
+        tile = synthesize_operator(op, rng)
+        big = cv2.resize(tile, (size, size), interpolation=cv2.INTER_LINEAR)
+        # Keep only a small clipped quadrant (at most ~35% of the frame)
+        mask = np.zeros_like(big)
+        qx0 = int(rng.integers(0, 48))
+        qy0 = int(rng.integers(0, 48))
+        qx1 = min(size, qx0 + int(rng.integers(24, 44)))
+        qy1 = min(size, qy0 + int(rng.integers(24, 44)))
+        mask[qy0:qy1, qx0:qx1] = 255
+        canvas = cv2.bitwise_and(big, mask)
+        if canvas.max() < 60:
+            _draw_dot(canvas, 48, 48, rng, rng.uniform(5.0, 9.0))
+
+    return normalize_symbol_crop(canvas, normalize_stroke=False)
+
+
+def load_hasyv2_by_class() -> dict[str, list[np.ndarray]]:
+    """Load real human-drawn 32x32 math symbols from HASYv2 if present on disk."""
+    candidates = [
+        HASYV2_DIR / "hasy-data-labels.csv",
+        HASYV2_DIR / "HASYv2" / "hasy-data-labels.csv",
+    ]
+    labels_csv = next((p for p in candidates if p.exists()), None)
+    if labels_csv is None:
+        return {}
+
+    root = labels_csv.parent
+    by_class: dict[str, list[np.ndarray]] = {c: [] for c in CLASSES if c != NOISE_CLASS}
+    with labels_csv.open("r", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            cls_name = HASYV2_LATEX_MAP.get(row["latex"].strip())
+            if cls_name is None:
+                continue
+            img_path = root / row["path"].strip()
+            img = cv2.imread(str(img_path), cv2.IMREAD_GRAYSCALE)
+            if img is None:
+                continue
+            # HASYv2 is black ink on white background; invert so ink is bright on black
+            if float(np.median(img)) >= 127.0:
+                img = 255 - img
+            # Lightly thicken 1px ballpoint-thin strokes before normalizing to 32x32
+            if float((img > 40).mean()) < 0.08:
+                k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2, 2))
+                img = cv2.dilate(img, k, iterations=1)
+            by_class[cls_name].append(normalize_symbol_crop(img, normalize_stroke=False))
+
+    return {k: v for k, v in by_class.items() if v}
+
+
 # ---------------------------------------------------------------------------
-# Building & caching the complete balanced 18-class dataset
+# Building & caching the complete balanced 20-class dataset
 # ---------------------------------------------------------------------------
 
 def build_or_load_dataset(
@@ -467,7 +591,7 @@ def build_or_load_dataset(
     samples_per_operator_test: int = 600,
     seed: int = 42,
 ) -> dict[str, np.ndarray]:
-    """Download MNIST, synthesize balanced handwritten operators, normalize all to 32x32, and cache."""
+    """Load MNIST + real HASYv2 symbols + synthetic operators & noise, normalize to 32x32, and cache."""
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     if CACHE_PATH.exists() and not force_rebuild:
         loaded = np.load(CACHE_PATH)
@@ -477,19 +601,38 @@ def build_or_load_dataset(
     mnist_train_full = datasets.MNIST(root=str(DATA_DIR / "mnist"), train=True, download=True)
     mnist_test = datasets.MNIST(root=str(DATA_DIR / "mnist"), train=False, download=True)
 
+    hasy_by_cls = load_hasyv2_by_class()
+    if hasy_by_cls:
+        print(f"[dataset] Loaded real HASYv2 human samples: { {k: len(v) for k, v in hasy_by_cls.items()} }")
+    else:
+        print("[dataset] HASYv2 not found on disk; building from MNIST + synthetic operators/noise.")
+
     rng = np.random.default_rng(seed)
 
-    # Split MNIST's 60,000 train images into 54,000 train + 6,000 val (stratified per digit)
     x_tr_list, y_tr_list = [], []
     x_va_list, y_va_list = [], []
-    x_te_list, y_te_list = [], []
+    x_te_list, y_te_list, te_real_flags = [], [], []
 
     train_imgs = mnist_train_full.data.numpy()
     train_lbls = mnist_train_full.targets.numpy()
     test_imgs = mnist_test.data.numpy()
     test_lbls = mnist_test.targets.numpy()
 
-    print("[dataset] Normalizing MNIST digits (0-9) to unified 32x32 format...")
+    def _split_real(samples: list[np.ndarray]) -> tuple[list[np.ndarray], list[np.ndarray], list[np.ndarray]]:
+        if not samples:
+            return [], [], []
+        arr = list(samples)
+        perm = rng.permutation(len(arr))
+        n = len(arr)
+        n_te = max(15, int(round(0.125 * n))) if n >= 60 else max(1, int(round(0.125 * n)))
+        n_va = max(10, int(round(0.125 * n))) if n >= 60 else max(1, int(round(0.125 * n)))
+        n_tr = max(1, n - n_te - n_va)
+        tr = [arr[i] for i in perm[:n_tr]]
+        va = [arr[i] for i in perm[n_tr : n_tr + n_va]]
+        te = [arr[i] for i in perm[n_tr + n_va :]]
+        return tr, va, te
+
+    print("[dataset] Normalizing MNIST + HASYv2 digits (0-9) to unified 32x32 format...")
     for digit in range(10):
         idx = np.where(train_lbls == digit)[0]
         rng.shuffle(idx)
@@ -508,36 +651,89 @@ def build_or_load_dataset(
         for i in te_idx:
             x_te_list.append(normalize_symbol_crop(test_imgs[i], normalize_stroke=False))
             y_te_list.append(digit)
+            te_real_flags.append(True)
 
-    # Synthesize balanced handwritten operators & variable 'x'
-    operator_names = [c for c in CLASSES if not c.isdigit()]
-    print(f"[dataset] Synthesizing handwritten operators {operator_names}...")
+        # Also add real HASYv2 digits if present
+        h_tr, h_va, h_te = _split_real(hasy_by_cls.get(str(digit), []))
+        for img in h_tr:
+            x_tr_list.append(img)
+            y_tr_list.append(digit)
+        for img in h_va:
+            x_va_list.append(img)
+            y_va_list.append(digit)
+        for img in h_te:
+            x_te_list.append(img)
+            y_te_list.append(digit)
+            te_real_flags.append(True)
+
+    # Operators & algebraic variables (mix real HASYv2 + synthetic Bezier strokes)
+    operator_names = [c for c in CLASSES if not c.isdigit() and c != NOISE_CLASS]
+    print(f"[dataset] Mixing real HASYv2 + synthetic operators {operator_names}...")
     for op in operator_names:
         cls_idx = CLASS_TO_IDX[op]
-        for _ in range(samples_per_operator_train):
+        h_tr, h_va, h_te = _split_real(hasy_by_cls.get(op, []))
+
+        # Train: oversample real human examples up to min(2400, len(h_tr)*8), top up to 5400
+        real_tr_added = 0
+        if h_tr:
+            target_real = min(2400, len(h_tr) * 8)
+            for k in range(target_real):
+                x_tr_list.append(h_tr[k % len(h_tr)])
+                y_tr_list.append(cls_idx)
+            real_tr_added = target_real
+        for _ in range(max(0, samples_per_operator_train - real_tr_added)):
             x_tr_list.append(synthesize_operator(op, rng))
             y_tr_list.append(cls_idx)
-        for _ in range(samples_per_operator_val):
+
+        # Val: include all real val samples + synthetic top-up
+        for img in h_va:
+            x_va_list.append(img)
+            y_va_list.append(cls_idx)
+        for _ in range(max(0, samples_per_operator_val - len(h_va))):
             x_va_list.append(synthesize_operator(op, rng))
             y_va_list.append(cls_idx)
-        for _ in range(samples_per_operator_test):
+
+        # Test: include all real test samples (marked is_real_test=True) + synthetic top-up
+        for img in h_te:
+            x_te_list.append(img)
+            y_te_list.append(cls_idx)
+            te_real_flags.append(True)
+        for _ in range(max(0, samples_per_operator_test - len(h_te))):
             x_te_list.append(synthesize_operator(op, rng))
             y_te_list.append(cls_idx)
+            te_real_flags.append(False)
+
+    # 20th class: non-math noise / clutter / smudges
+    noise_idx = CLASS_TO_IDX[NOISE_CLASS]
+    print("[dataset] Synthesizing non-math clutter samples for 'noise' reject class...")
+    for _ in range(samples_per_operator_train):
+        x_tr_list.append(synthesize_noise(rng))
+        y_tr_list.append(noise_idx)
+    for _ in range(samples_per_operator_val):
+        x_va_list.append(synthesize_noise(rng))
+        y_va_list.append(noise_idx)
+    for _ in range(samples_per_operator_test):
+        x_te_list.append(synthesize_noise(rng))
+        y_te_list.append(noise_idx)
+        te_real_flags.append(False)
 
     # Convert to compact uint8 / int64 arrays & shuffle splits
-    def _pack(xs: list[np.ndarray], ys: list[int]) -> Tuple[np.ndarray, np.ndarray]:
+    def _pack(xs: list[np.ndarray], ys: list[int], flags: list[bool] | None = None):
         x_arr = np.stack(xs, axis=0).astype(np.uint8)
         y_arr = np.array(ys, dtype=np.int64)
         perm = rng.permutation(len(y_arr))
+        if flags is not None:
+            f_arr = np.array(flags, dtype=bool)[perm]
+            return x_arr[perm], y_arr[perm], f_arr
         return x_arr[perm], y_arr[perm]
 
     x_train, y_train = _pack(x_tr_list, y_tr_list)
     x_val, y_val = _pack(x_va_list, y_va_list)
-    x_test, y_test = _pack(x_te_list, y_te_list)
+    x_test, y_test, is_real_test = _pack(x_te_list, y_te_list, te_real_flags)
 
     print(
         f"[dataset] Ready! Train: {len(y_train):,} | Val: {len(y_val):,} | "
-        f"Test: {len(y_test):,} across {NUM_CLASSES} classes."
+        f"Test: {len(y_test):,} ({int(is_real_test.sum()):,} real human) across {NUM_CLASSES} classes."
     )
     np.savez_compressed(
         CACHE_PATH,
@@ -547,6 +743,7 @@ def build_or_load_dataset(
         y_val=y_val,
         x_test=x_test,
         y_test=y_test,
+        is_real_test=is_real_test,
     )
     return {
         "x_train": x_train,
@@ -555,6 +752,7 @@ def build_or_load_dataset(
         "y_val": y_val,
         "x_test": x_test,
         "y_test": y_test,
+        "is_real_test": is_real_test,
     }
 
 
@@ -603,7 +801,21 @@ def augment_symbol(img: np.ndarray, rng: np.random.Generator) -> np.ndarray:
     M_rot[0, 1] += shear
     out = cv2.warpAffine(out, M_rot, (IMG_SIZE, IMG_SIZE), flags=cv2.INTER_LINEAR, borderValue=0)
 
-    # 2. Random stroke thickness variation (simulates thin vs thick pens/markers)
+    # 2. Elastic deformation (warps strokes smoothly like natural hand variation)
+    if rng.random() < 0.35:
+        alpha = float(rng.uniform(2.0, 4.5))
+        dx = cv2.GaussianBlur(rng.uniform(-1.0, 1.0, (IMG_SIZE, IMG_SIZE)).astype(np.float32), (9, 9), 4.0) * alpha
+        dy = cv2.GaussianBlur(rng.uniform(-1.0, 1.0, (IMG_SIZE, IMG_SIZE)).astype(np.float32), (9, 9), 4.0) * alpha
+        out = cv2.remap(
+            out,
+            (_GRID_X + dx).astype(np.float32),
+            (_GRID_Y + dy).astype(np.float32),
+            interpolation=cv2.INTER_LINEAR,
+            borderMode=cv2.BORDER_CONSTANT,
+            borderValue=0,
+        )
+
+    # 3. Random stroke thickness variation (simulates thin vs thick pens/markers)
     p_morph = rng.random()
     if p_morph < 0.22:
         k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2, 2))
@@ -614,7 +826,21 @@ def augment_symbol(img: np.ndarray, rng: np.random.Generator) -> np.ndarray:
         if eroded.max() > 80:  # Never erase a super thin stroke
             out = eroded
 
-    # 3. Mild blur or contrast/noise jitter (helps with phone photos & anti-aliasing)
+    # 4. Random ink-skip erasing (simulates dry ballpoint pen gaps)
+    if rng.random() < 0.22:
+        ys, xs = np.where(out > 90)
+        if ys.size > 8:
+            for _ in range(int(rng.integers(1, 3))):
+                pick = int(rng.integers(0, ys.size))
+                py, px = int(ys[pick]), int(xs[pick])
+                ph = int(rng.integers(2, 4))
+                pw = int(rng.integers(2, 4))
+                y0, y1 = max(0, py - ph // 2), min(IMG_SIZE, py + (ph + 1) // 2)
+                x0, x1 = max(0, px - pw // 2), min(IMG_SIZE, px + (pw + 1) // 2)
+                patch_f = out[y0:y1, x0:x1].astype(np.float32) * float(rng.uniform(0.0, 0.25))
+                out[y0:y1, x0:x1] = np.clip(patch_f, 0.0, 255.0).astype(np.uint8)
+
+    # 5. Mild blur or contrast/noise jitter (helps with phone photos & anti-aliasing)
     if rng.random() < 0.20:
         out = cv2.GaussianBlur(out, (3, 3), rng.uniform(0.25, 0.65))
     if rng.random() < 0.25:

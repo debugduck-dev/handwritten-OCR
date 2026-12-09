@@ -29,6 +29,7 @@ CLASSES: list[str] = [
     "eq",      # =
     "x",       # x (algebraic variable)
     "y",       # y (algebraic variable)
+    "noise",   # non-math clutter / smudges / fragments
 ]
 
 NUM_CLASSES: int = len(CLASSES)
@@ -47,6 +48,7 @@ CLASS_TO_DISPLAY: dict[str, str] = {
     "eq": "=",
     "x": "x",
     "y": "y",
+    "noise": "∅",
 }
 
 # ASCII / SymPy-friendly token used by the expression parser
@@ -61,8 +63,10 @@ CLASS_TO_TOKEN: dict[str, str] = {
     "eq": "=",
     "x": "x",
     "y": "y",
+    "noise": "",
 }
 
+NOISE_CLASS: str = "noise"
 DIGIT_CLASSES: set[str] = {str(d) for d in range(10)}
 VARIABLE_CLASSES: set[str] = {"x", "y"}
 OPERATOR_CLASSES: set[str] = {"add", "sub", "mul", "div", "lparen", "rparen", "eq", "x", "y"}
