@@ -50,6 +50,7 @@ STAGE2_FINETUNED_CKPT_PATH = CHECKPOINT_DIR / "math_2d_transformer.finetuned.pt"
 STAGE2_METRICS_PATH = CHECKPOINT_DIR / "stage2_metrics.json"
 STAGE2_CURVES_PATH = CHECKPOINT_DIR / "stage2_curves.png"
 STAGE2_PREDICTIONS_PATH = CHECKPOINT_DIR / "stage2_predictions.png"
+EXPERIMENTS_DIR = CHECKPOINT_DIR / "experiments"  # one folder per training run (git-ignored)
 
 
 def _token_accuracy(logits: torch.Tensor, targets: torch.Tensor) -> tuple[int, int]:
@@ -188,8 +189,13 @@ def evaluate_test_beam(
     criterion: nn.Module,
     device: torch.device,
     beam_width: int = 4,
+    symbolic: bool = True,
 ) -> tuple[dict, list[dict]]:
-    """Run full held-out test evaluation (Teacher-Forced Token Acc + Beam ExpRate + SymPy Equivalence)."""
+    """Run full held-out test evaluation (Teacher-Forced Token Acc + Beam ExpRate + SymPy Equivalence).
+
+    symbolic=False skips the SymPy equivalence check (it dominates the run time on real data);
+    symbolic accuracy is then reported equal to ExpRate.
+    """
     model.eval()
     test_loader = DataLoader(test_ds, batch_size=64, shuffle=False)
     use_bf16 = device.type == "cuda"
@@ -225,7 +231,7 @@ def evaluate_test_beam(
         cat = str(test_ds.categories[i])
 
         exact = pred_ids == gt_ids
-        sym_ok = True if exact else are_latex_equivalent(pred_latex, gt_latex)
+        sym_ok = True if exact else (symbolic and are_latex_equivalent(pred_latex, gt_latex))
         exact_hits += int(exact)
         sym_hits += int(sym_ok)
 
@@ -309,10 +315,30 @@ def train_stage2(
     use_crohme: bool = False,
     crohme_ratio: float = 0.35,
     seed: int = 42,
+    out_dir: Path | None = None,
+    symbolic_eval: bool = True,
 ) -> dict:
+    """Train the 2D model.
+
+    With `out_dir`, everything the run produces (best.pt, metrics.json, log.jsonl, plots) goes
+    there and the shipped checkpoint is left alone. Without it (the old behaviour) the run writes
+    the shipped files in checkpoints/ directly.
+    """
     torch.manual_seed(seed)
     np.random.seed(seed)
     CHECKPOINT_DIR.mkdir(parents=True, exist_ok=True)
+    if out_dir is not None:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        ckpt_path = out_dir / "best.pt"
+        metrics_path = out_dir / "metrics.json"
+        curves_path = out_dir / "curves.png"
+        predictions_path = out_dir / "predictions.png"
+        log_path: Path | None = out_dir / "log.jsonl"
+        log_path.write_text("", encoding="utf-8")
+        print(f"[stage2 train] Run folder: {out_dir} (the shipped model is not touched)", flush=True)
+    else:
+        ckpt_path, metrics_path = STAGE2_CKPT_PATH, STAGE2_METRICS_PATH
+        curves_path, predictions_path, log_path = STAGE2_CURVES_PATH, STAGE2_PREDICTIONS_PATH, None
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     if device.type == "cuda":
@@ -446,6 +472,9 @@ def train_stage2(
             "seconds": round(ep_sec, 2),
         }
         history.append(row)
+        if log_path is not None:  # one line per epoch, so a crash keeps the history
+            with log_path.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(row) + "\n")
 
         score = (val_expr_rate, val_tok_acc)
         marker = ""
@@ -462,8 +491,9 @@ def train_stage2(
                     "grid_width": grid_width,
                     "best_val_expr_rate": val_expr_rate,
                     "best_val_tok_acc": val_tok_acc,
+                    "epoch": epoch,
                 },
-                STAGE2_CKPT_PATH,
+                ckpt_path,
             )
             marker = "  [saved best]"
 
@@ -476,21 +506,23 @@ def train_stage2(
         )
 
     total_sec = time.perf_counter() - t_all
-    save_stage2_curves(history)
+    save_stage2_curves(history, curves_path)
 
     # Old fine-tuned weights belong to the previous base model. They would be ignored anyway (their
     # sidecar records the old base's hash), but remove them once this run has written a new base.
-    if history and STAGE2_FINETUNED_CKPT_PATH.exists():
+    if out_dir is None and history and STAGE2_FINETUNED_CKPT_PATH.exists():
         discard_finetuned(STAGE2_FINETUNED_CKPT_PATH)
         print(f"[stage2] Removed stale fine-tuned weights -> {STAGE2_FINETUNED_CKPT_PATH}", flush=True)
 
     # Load best checkpoint and run full beam-search evaluation on held-out test set
-    ckpt = torch.load(STAGE2_CKPT_PATH, map_location=device, weights_only=True)
+    ckpt = torch.load(ckpt_path, map_location=device, weights_only=True)
     model.load_state_dict(ckpt["model_state_dict"])
     t_eval = time.perf_counter()
-    test_summary, test_records = evaluate_test_beam(model, test_ds, criterion, device, beam_width=beam_width)
+    test_summary, test_records = evaluate_test_beam(
+        model, test_ds, criterion, device, beam_width=beam_width, symbolic=symbolic_eval
+    )
     eval_sec = time.perf_counter() - t_eval
-    save_stage2_predictions_grid(test_records, test_ds)
+    save_stage2_predictions_grid(test_records, test_ds, predictions_path)
 
     metrics = {
         "architecture": f"ResNet-SE (12×{grid_width} Grid) + 2D Sinusoidal PE + 3-Layer Transformer Decoder",
@@ -507,6 +539,11 @@ def train_stage2(
         "val_samples": len(val_ds),
         "test_samples": len(test_ds),
         "epochs": epochs,
+        "best_epoch": int(ckpt.get("epoch", 0)),
+        "lr": lr,
+        "batch_size": batch_size,
+        "seed": seed,
+        "resume_from": str(resume_path) if resume_path else None,
         "beam_width": beam_width,
         "train_seconds": round(total_sec, 1),
         "test_eval_seconds": round(eval_sec, 1),
@@ -518,7 +555,9 @@ def train_stage2(
 
     if crohme_test_ds is not None and len(crohme_test_ds) > 0:
         t_cr = time.perf_counter()
-        cr_summary, _ = evaluate_test_beam(model, crohme_test_ds, criterion, device, beam_width=beam_width)
+        cr_summary, _ = evaluate_test_beam(
+            model, crohme_test_ds, criterion, device, beam_width=beam_width, symbolic=symbolic_eval
+        )
         cr_sec = time.perf_counter() - t_cr
         metrics["crohme_test_samples"] = len(crohme_test_ds)
         metrics["crohme_test_token_acc"] = cr_summary["test_token_acc"]
@@ -535,7 +574,7 @@ def train_stage2(
             flush=True,
         )
 
-    STAGE2_METRICS_PATH.write_text(json.dumps(metrics, indent=2), encoding="utf-8")
+    metrics_path.write_text(json.dumps(metrics, indent=2), encoding="utf-8")
 
     print(
         f"\n[stage2 done] Trained in {total_sec:.1f}s | "
@@ -560,7 +599,22 @@ if __name__ == "__main__":
     parser.add_argument("--resume", type=str, default=None)
     parser.add_argument("--use-crohme", action="store_true")
     parser.add_argument("--crohme-ratio", type=float, default=0.35)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--run-name", type=str, default=None,
+        help="write this run to checkpoints/experiments/<name>/ (default: a timestamped name)",
+    )
+    parser.add_argument(
+        "--write-shipped", action="store_true",
+        help="old behaviour: overwrite the shipped checkpoints/math_2d_transformer.pt and its metrics",
+    )
+    parser.add_argument("--no-symbolic", action="store_true", help="skip the slow SymPy equivalence check in evaluation")
     args = parser.parse_args()
+    if args.write_shipped and args.run_name:
+        parser.error("--run-name and --write-shipped are mutually exclusive")
+    run_dir = None
+    if not args.write_shipped:
+        run_dir = EXPERIMENTS_DIR / (args.run_name or time.strftime("run-%Y%m%d-%H%M%S"))
 
     train_stage2(
         epochs=args.epochs,
@@ -574,4 +628,7 @@ if __name__ == "__main__":
         resume_path=args.resume,
         use_crohme=args.use_crohme,
         crohme_ratio=args.crohme_ratio,
+        seed=args.seed,
+        out_dir=run_dir,
+        symbolic_eval=not args.no_symbolic,
     )
