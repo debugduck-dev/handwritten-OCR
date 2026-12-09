@@ -3,11 +3,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>InkMath — Stage 1.8 Handwritten Math CNN</title>
+  <title>InkMath — 2D Handwritten Math &amp; LaTeX Studio</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
+  <link rel="stylesheet" href="/static/styles.css?v=3" />
 </head>
 <body>
   <header class="topbar">
@@ -22,7 +24,7 @@
         </span>
         <span class="brand-name">InkMath</span>
         <span class="brand-sep" aria-hidden="true">/</span>
-        <span class="brand-stage">Stage 1.8 CNN</span>
+        <span class="brand-stage" id="brand-stage">Stage 2 · 2D Transformer</span>
       </div>
 
       <nav class="mode-tabs" role="tablist" aria-label="Workspace views">
@@ -46,6 +48,14 @@
     <section id="view-scratchpad" class="view active" aria-labelledby="tab-scratchpad">
       <div class="pad-toolbar">
         <div class="tool-group">
+          <div class="engine-switch" role="group" aria-label="Recognition engine">
+            <button id="eng-stage2" type="button" class="eng-btn active" data-engine="stage2">
+              Stage 2 · 2D LaTeX
+            </button>
+            <button id="eng-stage1" type="button" class="eng-btn" data-engine="stage1">
+              Stage 1.8 · Symbol CNN
+            </button>
+          </div>
           <button id="btn-undo" class="btn btn-subtle" title="Undo last stroke (Ctrl+Z)" disabled>
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
             Undo
@@ -59,7 +69,7 @@
             <input id="pen-width" type="range" min="4" max="16" value="8" />
             <span id="pen-width-val" class="mono">8px</span>
           </label>
-          <label class="toggle-control" title="Show OpenCV segmentation bounding boxes on canvas">
+          <label class="toggle-control" id="boxes-control" title="Show OpenCV segmentation bounding boxes on canvas" hidden>
             <input id="toggle-boxes" type="checkbox" checked />
             <span>Boxes</span>
           </label>
@@ -71,7 +81,7 @@
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
             Upload Photo
           </button>
-          <button id="btn-recognize" class="btn btn-primary" title="Segment, classify, and solve (Enter)">
+          <button id="btn-recognize" class="btn btn-primary" title="Recognize and solve (Enter)">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>
             Recognize &amp; Solve
           </button>
@@ -82,8 +92,8 @@
         <canvas id="draw-canvas" aria-label="Handwritten math drawing canvas"></canvas>
         <canvas id="overlay-canvas" aria-hidden="true"></canvas>
         <div class="canvas-placeholder" id="canvas-placeholder">
-          <p class="placeholder-main">Draw an equation here — try <span class="mono">14 + 28</span>, <span class="mono">18 ÷ 3</span>, or <span class="mono">2x + 5 = 13</span></p>
-          <p class="placeholder-sub">Supported symbols: <span class="mono">0–9  +  -  ×  ÷  (  )  =  x  y</span> &nbsp;·&nbsp; Supports exponents (<span class="mono">x²</span>), multi-line steps, or photo uploads.</p>
+          <p class="placeholder-main" id="placeholder-main">Draw a 2D equation here — try a stacked fraction, <span class="mono">√(x + 4) = 3</span>, or <span class="mono">x² - 9 = 0</span></p>
+          <p class="placeholder-sub" id="placeholder-sub">End-to-end 2D LaTeX Transformer supports <span class="mono">\frac</span>, <span class="mono">\sqrt</span>, <span class="mono">x²</span>, <span class="mono">a b c x y π</span> &amp; touching strokes.</p>
         </div>
         <div class="photo-banner" id="photo-banner" hidden>
           <span>Drag on photo to crop</span>
@@ -95,7 +105,7 @@
       <!-- Recognition & SymPy Result Bar -->
       <section class="result-bar" id="result-bar" aria-live="polite">
         <div class="result-col">
-          <div class="field-label">Recognized Expression</div>
+          <div class="field-label" id="expr-label">Recognized LaTeX</div>
           <div class="expr-display mono" id="expr-display">—</div>
         </div>
         <div class="result-divider" aria-hidden="true"></div>
@@ -109,10 +119,45 @@
         <div class="result-meta mono" id="inference-meta"></div>
       </section>
 
+      <!-- Stage 2 Raw LaTeX Edit + Copy Bar -->
+      <div class="latex-edit-bar" id="latex-edit-bar" hidden>
+        <label for="latex-edit-input" class="latex-edit-label mono">LaTeX</label>
+        <input id="latex-edit-input" class="latex-input mono" type="text" spellcheck="false" placeholder="\frac{x+3}{2} = 5" />
+        <button id="btn-copy-latex" type="button" class="btn btn-subtle btn-sm" title="Copy LaTeX string">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+          Copy
+        </button>
+      </div>
+
       <div class="notice-strip" id="notice-strip" hidden></div>
 
-      <!-- CNN Pipeline Inspector + Human-in-the-loop Active Learning -->
-      <section class="inspector-section" id="inspector-section">
+      <!-- Stage 2 Vision-to-LaTeX Transformer Inspector -->
+      <section class="inspector-section" id="stage2-inspector">
+        <div class="section-head">
+          <div>
+            <h2>Inside the 2D Transformer — Vision Input &amp; Beam Tokens</h2>
+            <p class="section-desc">
+              Whole expression normalized to <span class="mono">96×384</span> → ResNet-SE (<span class="mono">12×24 = 288</span> visual tokens + 2D PE) → 3-layer Transformer Decoder emitting LaTeX autoregressively.
+            </p>
+          </div>
+        </div>
+
+        <div class="stage2-preview-panel" id="stage2-preview-panel">
+          <div class="preview-meta-row">
+            <span class="field-label">Encoder Input Tensor (<span class="mono">96×384</span>)</span>
+            <span class="mono preview-sub" id="stage2-seq-meta">Waiting for recognition…</span>
+          </div>
+          <div class="preview-img-frame" id="stage2-preview-frame">
+            <img id="stage2-preview-img" alt="Normalized 96 by 384 input fed to Math2DTransformer" hidden />
+            <span class="preview-empty" id="stage2-preview-empty">Draw a 2D expression and press <strong>Recognize &amp; Solve</strong> to inspect the encoder image and token beam probabilities.</span>
+          </div>
+        </div>
+
+        <div id="stage2-token-strip" class="token-strip"></div>
+      </section>
+
+      <!-- Stage 1.8 CNN Pipeline Inspector + Active Learning -->
+      <section class="inspector-section" id="inspector-section" hidden>
         <div class="section-head">
           <div>
             <h2>Inside the CNN — Symbol Pipeline &amp; Corrections</h2>
@@ -144,67 +189,127 @@
         <div>
           <h1>Model Lab &amp; Training Diagnostics</h1>
           <p class="section-desc">
-            Inspect how <span class="mono">MathSymbolCNN</span> was trained from scratch on your RTX 5060, where it excels or confuses symbols, and how fine-tuning adapts it to your own handwriting.
+            Inspect both neural engines trained from scratch on your RTX 5060: <strong>Stage 2</strong> (end-to-end 2D Vision-to-LaTeX Transformer) and <strong>Stage 1.8</strong> (20-class Symbol CNN with active learning).
           </p>
         </div>
         <button id="btn-finetune-lab" class="btn btn-accent" disabled>
-          Fine-tune on My Handwriting (<span id="saved-count-lab" class="mono">0</span>)
+          Fine-tune Stage 1.8 (<span id="saved-count-lab" class="mono">0</span>)
         </button>
       </div>
 
-      <div class="stats-table-wrap">
-        <dl class="spec-grid" id="model-specs">
-          <div class="spec-item"><dt>Architecture</dt><dd id="spec-arch">—</dd></div>
-          <div class="spec-item"><dt>Trainable Parameters</dt><dd id="spec-params" class="mono">—</dd></div>
-          <div class="spec-item"><dt>Test Accuracy</dt><dd id="spec-test-acc" class="mono">—</dd></div>
-          <div class="spec-item"><dt>Real-Human Test Acc</dt><dd id="spec-real-acc" class="mono">—</dd></div>
-          <div class="spec-item"><dt>Best Val Accuracy</dt><dd id="spec-val-acc" class="mono">—</dd></div>
-          <div class="spec-item"><dt>Calibration &amp; TTA</dt><dd id="spec-cal-tta" class="mono">—</dd></div>
-          <div class="spec-item"><dt>Training Device</dt><dd id="spec-device" class="mono">—</dd></div>
-          <div class="spec-item"><dt>Dataset Split</dt><dd id="spec-split" class="mono">—</dd></div>
-          <div class="spec-item"><dt>Saved User Samples</dt><dd id="spec-user-samples" class="mono">0</dd></div>
-          <div class="spec-item"><dt>Fine-tune Runs</dt><dd id="spec-finetunes" class="mono">0</dd></div>
-        </dl>
-      </div>
+      <!-- STAGE 2 LAB DIAGNOSTICS -->
+      <div class="lab-stage-section" id="stage2-lab-block">
+        <div class="lab-stage-title">
+          <h2>Stage 2 — 2D Vision-to-LaTeX Encoder-Decoder</h2>
+          <span class="mono lab-badge" id="s2-status-pill">Checking…</span>
+        </div>
 
-      <div id="finetune-report" class="notice-strip" hidden></div>
+        <div class="stats-table-wrap">
+          <dl class="spec-grid">
+            <div class="spec-item"><dt>Architecture</dt><dd id="s2-spec-arch">—</dd></div>
+            <div class="spec-item"><dt>Trainable Parameters</dt><dd id="s2-spec-params" class="mono">—</dd></div>
+            <div class="spec-item"><dt>Held-Out Exact ExpRate</dt><dd id="s2-spec-expr" class="mono">—</dd></div>
+            <div class="spec-item"><dt>SymPy Symbolic Acc</dt><dd id="s2-spec-sym" class="mono">—</dd></div>
+            <div class="spec-item"><dt>Test Token Accuracy</dt><dd id="s2-spec-tok" class="mono">—</dd></div>
+            <div class="spec-item"><dt>Input &amp; Visual Tokens</dt><dd id="s2-spec-input" class="mono">1×96×384 → 288 tokens</dd></div>
+            <div class="spec-item"><dt>Decoding Strategy</dt><dd id="s2-spec-beam" class="mono">Beam Width = 4</dd></div>
+            <div class="spec-item"><dt>Training Device</dt><dd id="s2-spec-device" class="mono">—</dd></div>
+          </dl>
+        </div>
 
-      <div class="lab-block">
-        <h2>Per-Class Test Accuracy (20 Symbols)</h2>
-        <p class="section-desc">Each bar shows accuracy on untouched test images. Watch for classes that share visual traits (like <span class="mono">1</span> vs <span class="mono">(</span>, or <span class="mono">×</span> vs <span class="mono">x</span>).</p>
-        <div id="per-class-bars" class="per-class-bars"></div>
-      </div>
+        <div class="lab-block">
+          <h3>Per-Category Held-Out Accuracy (Exact ExpRate vs SymPy Symbolic)</h3>
+          <p class="section-desc">Performance across all six 2D expression families on 1,000 unseen test expressions.</p>
+          <div id="stage2-cat-bars" class="per-class-bars stage2-cat-bars"></div>
+        </div>
 
-      <div class="artifacts-layout">
-        <figure class="artifact-panel">
+        <div class="artifacts-layout">
+          <figure class="artifact-panel">
+            <figcaption>
+              <h3>Stage 2 Learning Curves</h3>
+              <p>Cross-entropy loss, teacher-forced token accuracy, and greedy exact expression rate across training epochs.</p>
+            </figcaption>
+            <img id="img-s2-curves" src="/artifacts/stage2_curves.png" alt="Stage 2 training curves" />
+          </figure>
+
+          <figure class="artifact-panel">
+            <figcaption>
+              <h3>Held-Out Test Showcase (Beam Search)</h3>
+              <p>12 unseen test-split 2D expressions comparing Ground Truth LaTeX against Transformer predictions.</p>
+            </figcaption>
+            <img id="img-s2-preds" src="/artifacts/stage2_predictions.png" alt="Stage 2 held-out test predictions" />
+          </figure>
+        </div>
+
+        <figure class="artifact-panel artifact-wide">
           <figcaption>
-            <h3>Learning Curves (Loss &amp; Accuracy)</h3>
-            <p>Both train and validation accuracy rising together without a huge gap confirms the CNN is generalizing instead of memorizing.</p>
+            <h3>Stage 2 Synthetic + Real Glyph 2D Training Grid (96×384)</h3>
+            <p>Normalized stacked fractions, square roots, exponents, and touching handwriting composed from leak-free MNIST + HASYv2 + Bezier splits.</p>
           </figcaption>
-          <img id="img-curves" src="/artifacts/training_curves.png" alt="Training and validation loss and accuracy curves" />
-        </figure>
-
-        <figure class="artifact-panel">
-          <figcaption>
-            <h3>Test-Set Confusion Matrix</h3>
-            <p>Diagonal cells are correct predictions; off-diagonal numbers pinpoint exact pairs the CNN confused.</p>
-          </figcaption>
-          <img id="img-confusion" src="/artifacts/confusion_matrix.png" alt="Confusion matrix across 20 handwritten math classes" />
+          <img id="img-s2-grid" src="/artifacts/stage2_sample_grid.png" alt="Stage 2 normalized 96x384 training samples" />
         </figure>
       </div>
 
-      <figure class="artifact-panel artifact-wide">
-        <figcaption>
-          <h3>Training Data Preview (Normalized 32×32 Input Tiles)</h3>
-          <p>Real MNIST digits (0–9) + real HASYv2 handwritten math symbols + Bezier stroke operators and synthetic clutter (<span class="mono">noise</span>), all normalized to 32×32.</p>
-        </figcaption>
-        <img id="img-samples" src="/artifacts/sample_grid.png" alt="Grid of normalized 32x32 training samples across all 20 classes" />
-      </figure>
+      <!-- STAGE 1.8 LAB DIAGNOSTICS -->
+      <div class="lab-stage-section">
+        <div class="lab-stage-title">
+          <h2>Stage 1.8 — 20-Class Symbol Classifier &amp; Active Learning</h2>
+        </div>
+
+        <div class="stats-table-wrap">
+          <dl class="spec-grid" id="model-specs">
+            <div class="spec-item"><dt>Architecture</dt><dd id="spec-arch">—</dd></div>
+            <div class="spec-item"><dt>Trainable Parameters</dt><dd id="spec-params" class="mono">—</dd></div>
+            <div class="spec-item"><dt>Test Accuracy</dt><dd id="spec-test-acc" class="mono">—</dd></div>
+            <div class="spec-item"><dt>Real-Human Test Acc</dt><dd id="spec-real-acc" class="mono">—</dd></div>
+            <div class="spec-item"><dt>Best Val Accuracy</dt><dd id="spec-val-acc" class="mono">—</dd></div>
+            <div class="spec-item"><dt>Calibration &amp; TTA</dt><dd id="spec-cal-tta" class="mono">—</dd></div>
+            <div class="spec-item"><dt>Training Device</dt><dd id="spec-device" class="mono">—</dd></div>
+            <div class="spec-item"><dt>Dataset Split</dt><dd id="spec-split" class="mono">—</dd></div>
+            <div class="spec-item"><dt>Saved User Samples</dt><dd id="spec-user-samples" class="mono">0</dd></div>
+            <div class="spec-item"><dt>Fine-tune Runs</dt><dd id="spec-finetunes" class="mono">0</dd></div>
+          </dl>
+        </div>
+
+        <div id="finetune-report" class="notice-strip" hidden></div>
+
+        <div class="lab-block">
+          <h3>Per-Class Test Accuracy (20 Symbols)</h3>
+          <p class="section-desc">Each bar shows accuracy on untouched test images across digits, operators, variables, and <span class="mono">noise</span> rejection.</p>
+          <div id="per-class-bars" class="per-class-bars"></div>
+        </div>
+
+        <div class="artifacts-layout">
+          <figure class="artifact-panel">
+            <figcaption>
+              <h3>Learning Curves (Loss &amp; Accuracy)</h3>
+              <p>Both train and validation accuracy rising together without a huge gap confirms the CNN is generalizing instead of memorizing.</p>
+            </figcaption>
+            <img id="img-curves" src="/artifacts/training_curves.png" alt="Training and validation loss and accuracy curves" />
+          </figure>
+
+          <figure class="artifact-panel">
+            <figcaption>
+              <h3>Test-Set Confusion Matrix</h3>
+              <p>Diagonal cells are correct predictions; off-diagonal numbers pinpoint exact pairs the CNN confused.</p>
+            </figcaption>
+            <img id="img-confusion" src="/artifacts/confusion_matrix.png" alt="Confusion matrix across 20 handwritten math classes" />
+          </figure>
+        </div>
+
+        <figure class="artifact-panel artifact-wide">
+          <figcaption>
+            <h3>Training Data Preview (Normalized 32×32 Input Tiles)</h3>
+            <p>Real MNIST digits (0–9) + real HASYv2 handwritten math symbols + Bezier stroke operators and synthetic clutter (<span class="mono">noise</span>), all normalized to 32×32.</p>
+          </figcaption>
+          <img id="img-samples" src="/artifacts/sample_grid.png" alt="Grid of normalized 32x32 training samples across all 20 classes" />
+        </figure>
+      </div>
     </section>
   </main>
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v=2"></script>
 </body>
 </html>

@@ -1,4 +1,4 @@
-"""FastAPI server exposing the handwritten math recognizer, SymPy solver, and active-learning loop."""
+"""FastAPI server exposing Stage 2 2D Vision-to-LaTeX, Stage 1.8 Symbol CNN, SymPy solvers, and active learning."""
 
 from __future__ import annotations
 
@@ -20,28 +20,40 @@ from ml.dataset import DATA_DIR, USER_SAMPLES_DIR
 from ml.finetune import finetune_on_user_samples
 from ml.preprocess import IMG_SIZE, normalize_symbol_crop
 from ml.train import CHECKPOINT_DIR, METRICS_PATH
+from ml_stage2.synth_2d import STAGE2_GRID_PATH
+from ml_stage2.train import STAGE2_CURVES_PATH, STAGE2_METRICS_PATH, STAGE2_PREDICTIONS_PATH
+from pipeline.latex_solver import solve_latex
 from pipeline.recognizer import MathRecognizer
+from pipeline.recognizer_2d import MathRecognizer2D
 from pipeline.solver import solve_symbol_sequence
 
 APP_DIR = Path(__file__).resolve().parent
 STATIC_DIR = APP_DIR / "static"
 
-app = FastAPI(title="Handwritten Math — Stage 1 ML Studio")
+app = FastAPI(title="InkMath — 2D Handwritten Math & LaTeX Studio")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 recognizer = MathRecognizer()
+recognizer_2d = MathRecognizer2D()
 _train_lock = threading.Lock()
 
 ALLOWED_ARTIFACTS: dict[str, Path] = {
     "confusion_matrix.png": CHECKPOINT_DIR / "confusion_matrix.png",
     "training_curves.png": CHECKPOINT_DIR / "training_curves.png",
     "sample_grid.png": DATA_DIR / "sample_grid.png",
+    "stage2_curves.png": STAGE2_CURVES_PATH,
+    "stage2_predictions.png": STAGE2_PREDICTIONS_PATH,
+    "stage2_sample_grid.png": STAGE2_GRID_PATH,
 }
 
 
 class SolveRequest(BaseModel):
     classes: list[str] | None = None
     tokens: list[dict] | None = None
+
+
+class SolveLatexRequest(BaseModel):
+    latex: str
 
 
 class FeedbackSample(BaseModel):
@@ -66,6 +78,23 @@ def _count_user_samples() -> dict[str, int]:
     return counts
 
 
+def _build_stage2_payload() -> dict:
+    if not recognizer_2d.loaded:
+        recognizer_2d.reload()
+    metrics = {}
+    if STAGE2_METRICS_PATH.exists():
+        metrics = json.loads(STAGE2_METRICS_PATH.read_text(encoding="utf-8"))
+    return {
+        "loaded": recognizer_2d.loaded,
+        "device": str(recognizer_2d.device),
+        "metrics": metrics,
+        "artifacts": {
+            k: ALLOWED_ARTIFACTS[k].exists()
+            for k in ("stage2_curves.png", "stage2_predictions.png", "stage2_sample_grid.png")
+        },
+    }
+
+
 @app.get("/")
 def index() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html")
@@ -79,9 +108,13 @@ def get_artifact(name: str) -> FileResponse:
     return FileResponse(path)
 
 
+@app.get("/api/stage2-info")
+def stage2_info() -> dict:
+    return _build_stage2_payload()
+
+
 @app.get("/api/model-info")
 def model_info() -> dict:
-    # Auto-reload if checkpoint appeared after server startup
     if not recognizer.loaded:
         recognizer.reload()
 
@@ -98,7 +131,19 @@ def model_info() -> dict:
         "user_sample_counts": user_counts,
         "user_sample_total": sum(user_counts.values()),
         "artifacts": {k: p.exists() for k, p in ALLOWED_ARTIFACTS.items()},
+        "stage2": _build_stage2_payload(),
     }
+
+
+def _parse_crop_box(
+    crop_x: float | None,
+    crop_y: float | None,
+    crop_w: float | None,
+    crop_h: float | None,
+) -> tuple[float, float, float, float] | None:
+    if all(isinstance(v, (int, float)) for v in (crop_x, crop_y, crop_w, crop_h)) and crop_w > 0.01 and crop_h > 0.01:
+        return (float(crop_x), float(crop_y), float(crop_w), float(crop_h))
+    return None
 
 
 @app.post("/api/recognize")
@@ -113,21 +158,66 @@ async def recognize(
     if not recognizer.loaded and not recognizer.reload():
         raise HTTPException(
             status_code=503,
-            detail="Model checkpoint not trained yet. Run `python -m ml.train` first.",
+            detail="Stage 1.8 checkpoint not trained yet. Run `python -m ml.train` first.",
         )
 
     image_bytes = await file.read()
     if not image_bytes:
         raise HTTPException(status_code=400, detail="Empty image upload.")
 
-    crop_box = None
-    if None not in (crop_x, crop_y, crop_w, crop_h) and crop_w > 0.01 and crop_h > 0.01:
-        crop_box = (float(crop_x), float(crop_y), float(crop_w), float(crop_h))
-
     try:
-        return recognizer.recognize(image_bytes, source_mode=source_mode, crop_box=crop_box)
+        return recognizer.recognize(
+            image_bytes,
+            source_mode=source_mode,
+            crop_box=_parse_crop_box(crop_x, crop_y, crop_w, crop_h),
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/recognize-2d")
+async def recognize_2d(
+    file: UploadFile = File(...),
+    source_mode: str = Form("auto"),
+    crop_x: float | None = Form(None),
+    crop_y: float | None = Form(None),
+    crop_w: float | None = Form(None),
+    crop_h: float | None = Form(None),
+) -> dict:
+    if not recognizer_2d.loaded and not recognizer_2d.reload():
+        raise HTTPException(
+            status_code=503,
+            detail="Stage 2 checkpoint not trained yet. Run `python -m ml_stage2.train` first.",
+        )
+
+    image_bytes = await file.read()
+    if not image_bytes:
+        raise HTTPException(status_code=400, detail="Empty image upload.")
+
+    try:
+        return recognizer_2d.recognize(
+            image_bytes,
+            source_mode=source_mode,
+            crop_box=_parse_crop_box(crop_x, crop_y, crop_w, crop_h),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/solve-latex")
+def solve_latex_override(req: SolveLatexRequest) -> dict:
+    """Re-parse and solve after user edits raw LaTeX in Stage 2 mode."""
+    res = solve_latex(req.latex)
+    return {
+        "latex": res.latex,
+        "sympy_expression": res.sympy_expression,
+        "kind": res.kind,
+        "result_text": res.result_text,
+        "result_latex": res.result_latex,
+        "decimal_value": res.decimal_value,
+        "notes": res.notes or [],
+        "error": res.error,
+    }
 
 
 @app.post("/api/solve")

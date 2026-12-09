@@ -843,3 +843,242 @@ h3 {
     grid-template-columns: 1fr;
   }
 }
+
+/* ==================== STAGE 2 ENGINE SWITCHER & INSPECTOR ==================== */
+.engine-switch {
+  display: inline-flex;
+  background: var(--surface-muted);
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-sm);
+  padding: 2px;
+  gap: 2px;
+}
+
+.eng-btn {
+  border: none;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 6px 11px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.eng-btn:hover {
+  color: var(--ink);
+}
+
+.eng-btn.active {
+  background: var(--ink);
+  color: #ffffff;
+}
+
+.btn-sm {
+  padding: 6px 10px;
+  font-size: 12.5px;
+}
+
+.latex-edit-bar {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-md);
+}
+
+.latex-edit-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-tertiary);
+  white-space: nowrap;
+}
+
+.latex-input {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--rule-strong);
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.latex-input:focus {
+  outline: none;
+  border-color: var(--cobalt);
+  background: var(--surface);
+}
+
+.expr-display .katex-display,
+.answer-display .katex-display {
+  margin: 0;
+  text-align: left;
+}
+
+.stage2-preview-panel {
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
+}
+
+.preview-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.preview-sub {
+  font-size: 12px;
+  color: var(--ink-tertiary);
+}
+
+.preview-img-frame {
+  width: 100%;
+  min-height: 92px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--rule);
+  background: #0a0a0c;
+}
+
+#stage2-preview-img {
+  width: 100%;
+  max-width: 768px;
+  height: auto;
+  aspect-ratio: 4 / 1;
+  object-fit: contain;
+  image-rendering: pixelated;
+  display: block;
+}
+
+.preview-empty {
+  font-size: 13.5px;
+  color: #a1a1aa;
+  text-align: center;
+}
+
+.token-strip {
+  margin-top: 12px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+  gap: 10px;
+}
+
+.token-card {
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-md);
+  padding: 10px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.token-card.is-low-conf {
+  border-color: #f59e0b;
+  background: var(--amber-tint);
+}
+
+.token-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.token-step {
+  font-size: 11px;
+  color: var(--ink-tertiary);
+}
+
+.token-conf {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--cobalt);
+}
+
+.token-card.is-low-conf .token-conf {
+  color: var(--amber);
+}
+
+.token-val {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--ink);
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.token-card .topk-row {
+  grid-template-columns: 38px 1fr 36px;
+}
+
+/* Lab Sections */
+.lab-stage-section + .lab-stage-section {
+  margin-top: 34px;
+  padding-top: 28px;
+  border-top: 1px solid var(--rule-strong);
+}
+
+.lab-stage-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.lab-badge {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 99px;
+  border: 1px solid var(--rule-strong);
+  background: var(--surface);
+  color: var(--ink-secondary);
+}
+
+.lab-badge.ready {
+  border-color: #bbf7d0;
+  background: var(--green-tint);
+  color: var(--green);
+}
+
+.stage2-cat-bars {
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+}
+
+.cat-bar-row {
+  display: grid;
+  grid-template-columns: 132px 1fr 114px;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.cat-name {
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

@@ -1,6 +1,9 @@
-/* InkMath — Interactive Drawing Canvas, CNN Inspector, and Active-Learning UI */
+/* InkMath — Interactive Drawing Canvas, Stage 2 2D LaTeX Transformer + Stage 1.8 CNN Studio */
 
 const state = {
+  engine: "stage2",      // "stage2" | "stage1"
+  stage2Loaded: false,
+  stage1Loaded: false,
   classes: [],
   strokes: [],           // Array of { width, points: [{x, y}] }
   currentStroke: null,
@@ -9,8 +12,8 @@ const state = {
   uploadedImg: null,     // HTMLImageElement preview when photo uploaded
   photoCrop: null,       // Normalized { x, y, w, h } in 0..1 on uploaded photo
   cropDrag: null,        // Active drag rect { x0, y0, x1, y1 } in canvas CSS coords
-  lastResult: null,      // Latest /api/recognize payload
-  editedTokens: [],      // Array of { class_name, line_index, is_superscript }
+  lastResult: null,      // Latest /api/recognize or /api/recognize-2d payload
+  editedTokens: [],      // Stage 1.8: Array of { class_name, line_index, is_superscript }
   savedCount: 0,
   busy: false,
 };
@@ -22,7 +25,14 @@ const drawCtx = drawCanvas.getContext("2d");
 const overlayCtx = overlayCanvas.getContext("2d");
 const canvasStage = document.getElementById("canvas-stage");
 const placeholder = document.getElementById("canvas-placeholder");
+const placeholderMain = document.getElementById("placeholder-main");
+const placeholderSub = document.getElementById("placeholder-sub");
 const photoBanner = document.getElementById("photo-banner");
+const brandStage = document.getElementById("brand-stage");
+
+const engStage2Btn = document.getElementById("eng-stage2");
+const engStage1Btn = document.getElementById("eng-stage1");
+const boxesControl = document.getElementById("boxes-control");
 
 const btnUndo = document.getElementById("btn-undo");
 const btnClear = document.getElementById("btn-clear");
@@ -38,12 +48,25 @@ const penWidthInput = document.getElementById("pen-width");
 const penWidthVal = document.getElementById("pen-width-val");
 const toggleBoxes = document.getElementById("toggle-boxes");
 
+const exprLabel = document.getElementById("expr-label");
 const exprDisplay = document.getElementById("expr-display");
 const answerLabel = document.getElementById("answer-label");
 const answerDisplay = document.getElementById("answer-display");
 const decimalBadge = document.getElementById("decimal-badge");
 const inferenceMeta = document.getElementById("inference-meta");
 const noticeStrip = document.getElementById("notice-strip");
+
+const latexEditBar = document.getElementById("latex-edit-bar");
+const latexEditInput = document.getElementById("latex-edit-input");
+const btnCopyLatex = document.getElementById("btn-copy-latex");
+
+const stage2Inspector = document.getElementById("stage2-inspector");
+const stage2PreviewImg = document.getElementById("stage2-preview-img");
+const stage2PreviewEmpty = document.getElementById("stage2-preview-empty");
+const stage2SeqMeta = document.getElementById("stage2-seq-meta");
+const stage2TokenStrip = document.getElementById("stage2-token-strip");
+
+const inspectorSection = document.getElementById("inspector-section");
 const symbolGrid = document.getElementById("symbol-grid");
 const toastEl = document.getElementById("toast");
 
@@ -56,6 +79,72 @@ function showToast(msg, duration = 3200) {
     toastEl.hidden = true;
   }, duration);
 }
+
+// ---------------------------------------------------------------------------
+// KaTeX Rendering (with clean plain-text fallback)
+// ---------------------------------------------------------------------------
+
+function renderMathInto(el, latexStr, fallbackText = "—", displayMode = false) {
+  const txt = (latexStr || "").trim();
+  if (!txt) {
+    el.textContent = fallbackText;
+    return;
+  }
+  if (window.katex && typeof window.katex.render === "function") {
+    try {
+      window.katex.render(txt, el, {
+        throwOnError: false,
+        displayMode,
+        strict: false,
+      });
+      return;
+    } catch {
+      // Fall through to plain text
+    }
+  }
+  el.textContent = fallbackText || txt;
+}
+
+// ---------------------------------------------------------------------------
+// Engine Switcher (Stage 2 2D Transformer vs Stage 1.8 Symbol CNN)
+// ---------------------------------------------------------------------------
+
+function setEngine(engine, autoRun = true) {
+  state.engine = engine;
+  const isS2 = engine === "stage2";
+
+  engStage2Btn.classList.toggle("active", isS2);
+  engStage1Btn.classList.toggle("active", !isS2);
+  brandStage.textContent = isS2 ? "Stage 2 · 2D Transformer" : "Stage 1.8 · Symbol CNN";
+
+  boxesControl.hidden = isS2;
+  stage2Inspector.hidden = !isS2;
+  inspectorSection.hidden = isS2;
+  exprLabel.textContent = isS2 ? "Recognized LaTeX" : "Recognized Expression";
+
+  if (isS2) {
+    placeholderMain.innerHTML =
+      'Draw a 2D equation here — try a stacked fraction, <span class="mono">√(x + 4) = 3</span>, or <span class="mono">x² - 9 = 0</span>';
+    placeholderSub.innerHTML =
+      'End-to-end 2D LaTeX Transformer supports <span class="mono">\\frac</span>, <span class="mono">\\sqrt</span>, <span class="mono">x²</span>, <span class="mono">a b c x y π</span> &amp; touching strokes.';
+  } else {
+    placeholderMain.innerHTML =
+      'Draw an equation here — try <span class="mono">14 + 28</span>, <span class="mono">18 ÷ 3</span>, or <span class="mono">2x + 5 = 13</span>';
+    placeholderSub.innerHTML =
+      'Supported symbols: <span class="mono">0–9  +  -  ×  ÷  (  )  =  x  y</span> &nbsp;·&nbsp; Supports exponents (<span class="mono">x²</span>), multi-line steps, or photo uploads.';
+  }
+
+  updateTopStatusPill();
+  resetResultUI();
+  drawOverlayBoxes();
+
+  if (autoRun && (state.strokes.length > 0 || state.uploadedFile)) {
+    runRecognition();
+  }
+}
+
+engStage2Btn.addEventListener("click", () => setEngine("stage2"));
+engStage1Btn.addEventListener("click", () => setEngine("stage1"));
 
 // ---------------------------------------------------------------------------
 // Canvas Sizing & Smooth Drawing
@@ -75,7 +164,7 @@ function resizeCanvases() {
   overlayCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
   redrawStrokes();
-  if (state.lastResult) drawOverlayBoxes();
+  if (state.lastResult || state.cropDrag || state.photoCrop) drawOverlayBoxes();
 }
 
 function getPhotoDrawBounds() {
@@ -95,7 +184,6 @@ function redrawStrokes() {
   drawCtx.clearRect(0, 0, rect.width, rect.height);
 
   if (state.uploadedImg) {
-    // Draw uploaded photo centered & aspect-fitted inside the stage
     const b = getPhotoDrawBounds();
     drawCtx.drawImage(state.uploadedImg, b.ox, b.oy, b.dw, b.dh);
     placeholder.classList.add("hidden");
@@ -285,7 +373,6 @@ function drawOverlayBoxes() {
   clearOverlay();
   const rect = canvasStage.getBoundingClientRect();
 
-  // Draw active or saved photo crop selection mask
   if (state.uploadedImg) {
     const b = getPhotoDrawBounds();
     let box = null;
@@ -319,12 +406,12 @@ function drawOverlayBoxes() {
     }
   }
 
+  if (state.engine !== "stage1") return;
   if (!toggleBoxes.checked || !state.lastResult || !state.lastResult.symbols?.length) return;
 
   const [imgW, imgH] = state.lastResult.image_size;
   if (!imgW || !imgH) return;
 
-  // Map cropped-image bbox coords back to CSS pixels in canvasStage
   let scaleX, scaleY, offX = 0, offY = 0;
   if (state.uploadedImg) {
     const b = getPhotoDrawBounds();
@@ -368,7 +455,7 @@ function drawOverlayBoxes() {
 }
 
 // ---------------------------------------------------------------------------
-// API Calls: Recognize, Override-Solve, Feedback, Fine-tune, Model Info
+// API Calls & Rendering (Stage 2 + Stage 1.8)
 // ---------------------------------------------------------------------------
 
 function classDisplay(clsName) {
@@ -384,13 +471,26 @@ function resetResultUI() {
   decimalBadge.hidden = true;
   inferenceMeta.textContent = "";
   noticeStrip.hidden = true;
+  latexEditBar.hidden = true;
+  latexEditInput.value = "";
   btnSaveFeedback.disabled = true;
+
+  stage2PreviewImg.hidden = true;
+  stage2PreviewImg.src = "";
+  stage2PreviewEmpty.hidden = false;
+  stage2SeqMeta.textContent = "Waiting for recognition…";
+  stage2TokenStrip.innerHTML = "";
+
   symbolGrid.innerHTML =
     '<div class="empty-inspector">Draw an expression and press <strong>Recognize &amp; Solve</strong> (or <kbd>Enter</kbd>) to inspect every segmented crop, CNN confidence score, and correction control.</div>';
 }
 
-function renderSolveOutput(data, inferenceMs = null) {
-  exprDisplay.textContent = data.display_expression || "—";
+function renderSolveOutput(data, inferenceMs = null, useLatex = false) {
+  if (useLatex) {
+    renderMathInto(exprDisplay, data.latex, data.latex || "—", false);
+  } else {
+    exprDisplay.textContent = data.display_expression || "—";
+  }
 
   const labelMap = {
     evaluation: "Evaluated Answer",
@@ -409,8 +509,12 @@ function renderSolveOutput(data, inferenceMs = null) {
     answerDisplay.classList.add("is-error");
     decimalBadge.hidden = true;
   } else {
-    answerDisplay.textContent = data.result_text || "—";
     answerDisplay.classList.remove("is-error");
+    if (useLatex && data.result_latex) {
+      renderMathInto(answerDisplay, data.result_latex, data.result_text || "—", false);
+    } else {
+      answerDisplay.textContent = data.result_text || "—";
+    }
     if (data.decimal_value) {
       decimalBadge.textContent = `≈ ${data.decimal_value}`;
       decimalBadge.hidden = false;
@@ -420,8 +524,14 @@ function renderSolveOutput(data, inferenceMs = null) {
   }
 
   if (inferenceMs !== null) {
-    const nSym = data.symbols ? data.symbols.length : state.editedTokens.length;
-    inferenceMeta.textContent = `${nSym} symbol${nSym === 1 ? "" : "s"} · ${inferenceMs} ms`;
+    if (useLatex) {
+      const nTok = data.tokens ? data.tokens.length : 0;
+      const confPct = data.avg_confidence ? ` · ${Math.round(data.avg_confidence * 100)}% avg` : "";
+      inferenceMeta.textContent = `${nTok} token${nTok === 1 ? "" : "s"}${confPct} · ${inferenceMs} ms`;
+    } else {
+      const nSym = data.symbols ? data.symbols.length : state.editedTokens.length;
+      inferenceMeta.textContent = `${nSym} symbol${nSym === 1 ? "" : "s"} · ${inferenceMs} ms`;
+    }
   }
 
   if (data.notes && data.notes.length > 0) {
@@ -431,6 +541,57 @@ function renderSolveOutput(data, inferenceMs = null) {
   } else {
     noticeStrip.hidden = true;
   }
+}
+
+function renderStage2Inspector(data) {
+  if (data.normalized_2d_b64) {
+    stage2PreviewImg.src = data.normalized_2d_b64;
+    stage2PreviewImg.hidden = false;
+    stage2PreviewEmpty.hidden = true;
+  } else {
+    stage2PreviewImg.hidden = true;
+    stage2PreviewEmpty.hidden = false;
+  }
+
+  const tokens = data.tokens || [];
+  stage2SeqMeta.textContent = tokens.length
+    ? `${tokens.length} LaTeX tokens · beam width = 4`
+    : "No ink tokens generated";
+
+  stage2TokenStrip.innerHTML = "";
+  tokens.forEach((tokItem, idx) => {
+    const card = document.createElement("div");
+    card.className = "token-card";
+    if (tokItem.confidence < 0.75) card.classList.add("is-low-conf");
+
+    const pct = Math.round(tokItem.confidence * 100);
+    const head = document.createElement("div");
+    head.className = "token-card-head mono";
+    head.innerHTML = `<span class="token-step">t=${idx + 1}</span><span class="token-conf">${pct}%</span>`;
+
+    const val = document.createElement("div");
+    val.className = "token-val mono";
+    val.textContent = tokItem.token;
+
+    const topk = document.createElement("div");
+    topk.className = "topk-list";
+    (tokItem.top_k || []).forEach((cand) => {
+      const row = document.createElement("div");
+      row.className = "topk-row mono";
+      const cpct = Math.round(cand.confidence * 100);
+      row.innerHTML = `
+        <span class="topk-sym" title="${cand.token}">${cand.token.replace("\\", "")}</span>
+        <div class="topk-track"><div class="topk-fill" style="width:${cpct}%"></div></div>
+        <span class="topk-pct">${cpct}%</span>
+      `;
+      topk.appendChild(row);
+    });
+
+    card.appendChild(head);
+    card.appendChild(val);
+    card.appendChild(topk);
+    stage2TokenStrip.appendChild(card);
+  });
 }
 
 function renderSymbolTiles(symbols) {
@@ -556,22 +717,32 @@ async function runRecognition() {
       form.append("source_mode", "canvas");
     }
 
-    const res = await fetch("/api/recognize", { method: "POST", body: form });
+    const endpoint = state.engine === "stage2" ? "/api/recognize-2d" : "/api/recognize";
+    const res = await fetch(endpoint, { method: "POST", body: form });
     const data = await res.json();
     if (!res.ok) {
       throw new Error(data.detail || "Recognition failed.");
     }
 
     state.lastResult = data;
-    state.editedTokens = (data.symbols || []).map((s) => ({
-      class_name: s.resolved_class,
-      line_index: s.line_index || 0,
-      is_superscript: Boolean(s.is_superscript),
-    }));
-
-    renderSolveOutput(data, data.inference_ms);
-    renderSymbolTiles(data.symbols);
-    drawOverlayBoxes();
+    if (state.engine === "stage2") {
+      latexEditBar.hidden = false;
+      latexEditInput.value = data.latex || "";
+      renderSolveOutput(data, data.inference_ms, true);
+      renderStage2Inspector(data);
+      clearOverlay();
+      drawOverlayBoxes();
+    } else {
+      latexEditBar.hidden = true;
+      state.editedTokens = (data.symbols || []).map((s) => ({
+        class_name: s.resolved_class,
+        line_index: s.line_index || 0,
+        is_superscript: Boolean(s.is_superscript),
+      }));
+      renderSolveOutput(data, data.inference_ms, false);
+      renderSymbolTiles(data.symbols);
+      drawOverlayBoxes();
+    }
   } catch (err) {
     noticeStrip.className = "notice-strip is-error";
     noticeStrip.textContent = err.message;
@@ -584,6 +755,43 @@ async function runRecognition() {
   }
 }
 
+let latexEditTimer = null;
+latexEditInput.addEventListener("input", () => {
+  const val = latexEditInput.value;
+  renderMathInto(exprDisplay, val, val || "—", false);
+  clearTimeout(latexEditTimer);
+  latexEditTimer = setTimeout(async () => {
+    try {
+      const res = await fetch("/api/solve-latex", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ latex: val }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        renderSolveOutput(
+          { ...data, tokens: state.lastResult?.tokens, avg_confidence: state.lastResult?.avg_confidence },
+          state.lastResult?.inference_ms ?? null,
+          true
+        );
+      }
+    } catch {
+      // Ignore transient edit errors
+    }
+  }, 240);
+});
+
+btnCopyLatex.addEventListener("click", async () => {
+  const txt = latexEditInput.value.trim();
+  if (!txt) return;
+  try {
+    await navigator.clipboard.writeText(txt);
+    showToast("Copied LaTeX to clipboard!");
+  } catch {
+    showToast(txt);
+  }
+});
+
 async function reSolveFromEdits() {
   if (!state.editedTokens.length) return;
   try {
@@ -594,7 +802,7 @@ async function reSolveFromEdits() {
     });
     const data = await res.json();
     if (res.ok) {
-      renderSolveOutput(data, state.lastResult?.inference_ms ?? null);
+      renderSolveOutput(data, state.lastResult?.inference_ms ?? null, false);
     }
   } catch {
     // Ignore transient network errors during rapid edits
@@ -678,29 +886,114 @@ function updateSavedCount(total) {
 }
 
 // ---------------------------------------------------------------------------
-// Model Info & Lab View
+// Model Info & Lab View (Stage 2 + Stage 1.8)
 // ---------------------------------------------------------------------------
 
-async function loadModelInfo() {
+let cachedInfo = null;
+
+function updateTopStatusPill() {
+  const dot = document.getElementById("status-dot");
+  const text = document.getElementById("status-text");
+  if (!cachedInfo) return;
+
+  if (state.engine === "stage2") {
+    const s2 = cachedInfo.stage2 || {};
+    const m2 = s2.metrics || {};
+    if (s2.loaded) {
+      dot.className = "status-dot ready";
+      const rate = m2.test_expr_rate ? `${(m2.test_expr_rate * 100).toFixed(1)}% ExpRate` : "ready";
+      text.textContent = `Stage 2 · ${rate} · ${s2.device.toUpperCase()}`;
+    } else {
+      dot.className = "status-dot error";
+      text.textContent = "Stage 2 not trained yet";
+    }
+  } else {
+    const m1 = cachedInfo.metrics || {};
+    if (cachedInfo.loaded) {
+      dot.className = "status-dot ready";
+      const accStr = m1.test_acc ? `${(m1.test_acc * 100).toFixed(2)}% test` : "ready";
+      text.textContent = `Stage 1.8 · ${accStr} · ${cachedInfo.device.toUpperCase()}`;
+    } else {
+      dot.className = "status-dot error";
+      text.textContent = "Stage 1.8 not trained";
+    }
+  }
+}
+
+async function loadModelInfo(initialBoot = false) {
   const dot = document.getElementById("status-dot");
   const text = document.getElementById("status-text");
 
   try {
     const res = await fetch("/api/model-info");
     const info = await res.json();
+    cachedInfo = info;
+    state.stage1Loaded = Boolean(info.loaded);
+    state.stage2Loaded = Boolean(info.stage2?.loaded);
     state.classes = info.classes || [];
     updateSavedCount(info.user_sample_total || 0);
 
-    const m = info.metrics || {};
-    if (info.loaded) {
-      dot.className = "status-dot ready";
-      const accStr = m.test_acc ? `${(m.test_acc * 100).toFixed(2)}% test` : "ready";
-      text.textContent = `${accStr} · ${info.device.toUpperCase()}`;
+    if (initialBoot && !state.stage2Loaded && state.stage1Loaded) {
+      setEngine("stage1", false);
     } else {
-      dot.className = "status-dot error";
-      text.textContent = "Not trained yet";
+      updateTopStatusPill();
     }
 
+    // Populate Stage 2 Model Lab
+    const s2 = info.stage2 || {};
+    const m2 = s2.metrics || {};
+    const s2Pill = document.getElementById("s2-status-pill");
+    if (s2.loaded) {
+      s2Pill.className = "mono lab-badge ready";
+      s2Pill.textContent = `Loaded on ${String(s2.device || "cuda").toUpperCase()}`;
+    } else {
+      s2Pill.className = "mono lab-badge";
+      s2Pill.textContent = "Pending checkpoint";
+    }
+
+    document.getElementById("s2-spec-arch").textContent = m2.architecture || "ResNet-SE + 2D PE + Transformer";
+    document.getElementById("s2-spec-params").textContent = m2.parameters ? m2.parameters.toLocaleString() : "—";
+    document.getElementById("s2-spec-expr").textContent = m2.test_expr_rate
+      ? `${(m2.test_expr_rate * 100).toFixed(2)}% (${(m2.test_samples || 1000).toLocaleString()} tests)`
+      : "—";
+    document.getElementById("s2-spec-sym").textContent = m2.test_symbolic_acc
+      ? `${(m2.test_symbolic_acc * 100).toFixed(2)}%`
+      : "—";
+    document.getElementById("s2-spec-tok").textContent = m2.test_token_acc
+      ? `${(m2.test_token_acc * 100).toFixed(2)}%`
+      : "—";
+    document.getElementById("s2-spec-device").textContent = m2.device || s2.device || "—";
+    document.getElementById("s2-spec-beam").textContent = m2.beam_width ? `Beam Width = ${m2.beam_width}` : "Beam Width = 4";
+
+    const catBars = document.getElementById("stage2-cat-bars");
+    catBars.innerHTML = "";
+    const perCat = m2.per_category || {};
+    Object.entries(perCat).forEach(([cat, st]) => {
+      const exprPct = ((st.expr_rate || 0) * 100).toFixed(1);
+      const symPct = ((st.symbolic_acc || 0) * 100).toFixed(1);
+      const row = document.createElement("div");
+      row.className = "cat-bar-row mono";
+      row.innerHTML = `
+        <span class="cat-name">${cat}</span>
+        <div class="cls-bar-track"><div class="cls-bar-fill ${st.expr_rate < 0.85 ? "warn" : ""}" style="width:${exprPct}%"></div></div>
+        <span>${exprPct}% / ${symPct}%</span>
+      `;
+      catBars.appendChild(row);
+    });
+
+    const q = `?t=${Date.now()}`;
+    if (s2.artifacts?.["stage2_curves.png"]) {
+      document.getElementById("img-s2-curves").src = `/artifacts/stage2_curves.png${q}`;
+    }
+    if (s2.artifacts?.["stage2_predictions.png"]) {
+      document.getElementById("img-s2-preds").src = `/artifacts/stage2_predictions.png${q}`;
+    }
+    if (s2.artifacts?.["stage2_sample_grid.png"]) {
+      document.getElementById("img-s2-grid").src = `/artifacts/stage2_sample_grid.png${q}`;
+    }
+
+    // Populate Stage 1.8 Model Lab
+    const m = info.metrics || {};
     document.getElementById("spec-arch").textContent = m.architecture || "MathSymbolCNN-SE";
     document.getElementById("spec-params").textContent = m.parameters ? m.parameters.toLocaleString() : "—";
     document.getElementById("spec-test-acc").textContent = m.test_acc ? `${(m.test_acc * 100).toFixed(2)}%` : "—";
@@ -717,7 +1010,6 @@ async function loadModelInfo() {
       : "—";
     document.getElementById("spec-finetunes").textContent = String(m.finetuned_runs || 0);
 
-    // Per-class test accuracy bars
     const barsEl = document.getElementById("per-class-bars");
     barsEl.innerHTML = "";
     const perClass = m.per_class_acc || {};
@@ -735,8 +1027,6 @@ async function loadModelInfo() {
       barsEl.appendChild(row);
     });
 
-    // Bust cache on training diagnostic plots
-    const q = `?t=${Date.now()}`;
     if (info.artifacts?.["training_curves.png"]) {
       document.getElementById("img-curves").src = `/artifacts/training_curves.png${q}`;
     }
@@ -786,5 +1076,6 @@ window.addEventListener("keydown", (e) => {
 window.addEventListener("resize", resizeCanvases);
 
 // Boot
+setEngine("stage2", false);
 resizeCanvases();
-loadModelInfo();
+loadModelInfo(true);

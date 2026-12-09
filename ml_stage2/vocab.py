@@ -1,0 +1,91 @@
+r"""Canonical 32-token LaTeX vocabulary and sequence encoding/decoding helpers for Stage 2.
+
+Lesson note — Why Tokenization & Structural Tokens Matter:
+    In Stage 1, our CNN predicted 1D symbol classes and heuristic code guessed
+    where superscripts were. In Stage 2, the Transformer Decoder emits a formal
+    LaTeX token stream: `\frac`, `{`, `x`, `+`, `3`, `}`, `{`, `2`, `}`.
+    Keeping LaTeX braces `{` and `}` explicit makes nested 2D structure
+    unambiguous (e.g. `\sqrt{x^{2}+y^{2}}` vs `\sqrt{x}+y`).
+"""
+
+from __future__ import annotations
+
+PAD_TOKEN = "<pad>"
+BOS_TOKEN = "<bos>"
+EOS_TOKEN = "<eos>"
+
+VOCAB: list[str] = [
+    PAD_TOKEN,
+    BOS_TOKEN,
+    EOS_TOKEN,
+    # Digits (10)
+    "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
+    # Variables & constants (6)
+    "x", "y", "a", "b", "c", r"\pi",
+    # Operators & delimiters (8)
+    "+", "-", r"\times", r"\div", "=", "(", ")", ".",
+    # 2D structure tokens (5)
+    r"\frac", r"\sqrt", "^", "{", "}",
+]
+
+PAD_ID: int = 0
+BOS_ID: int = 1
+EOS_ID: int = 2
+VOCAB_SIZE: int = len(VOCAB)  # 32
+MAX_SEQ_LEN: int = 64
+
+TOKEN_TO_ID: dict[str, int] = {tok: idx for idx, tok in enumerate(VOCAB)}
+ID_TO_TOKEN: dict[int, str] = {idx: tok for idx, tok in enumerate(VOCAB)}
+
+_NEEDS_SPACE_AFTER_BEFORE_ALPHA = {r"\pi", r"\times", r"\div"}
+
+
+def encode_tokens(tokens: list[str]) -> list[int]:
+    """Convert a list of canonical LaTeX tokens into [<bos>, ..., <eos>] integer IDs."""
+    ids = [BOS_ID]
+    for tok in tokens:
+        if tok not in TOKEN_TO_ID:
+            raise ValueError(f"Unknown Stage 2 LaTeX token: {tok!r}")
+        ids.append(TOKEN_TO_ID[tok])
+    ids.append(EOS_ID)
+    if len(ids) > MAX_SEQ_LEN:
+        raise ValueError(f"Sequence length {len(ids)} exceeds MAX_SEQ_LEN={MAX_SEQ_LEN}")
+    return ids
+
+
+def decode_ids(ids: list[int]) -> list[str]:
+    """Convert integer IDs back into canonical LaTeX tokens, stopping at <eos>."""
+    out: list[str] = []
+    for idx in ids:
+        if idx == EOS_ID:
+            break
+        if idx in (PAD_ID, BOS_ID):
+            continue
+        tok = ID_TO_TOKEN.get(int(idx))
+        if tok is not None:
+            out.append(tok)
+    return out
+
+
+def tokens_to_latex(tokens: list[str]) -> str:
+    """Format a token list into clean, valid LaTeX text."""
+    parts: list[str] = []
+    for i, tok in enumerate(tokens):
+        if i > 0:
+            prev = tokens[i - 1]
+            # Avoid merging command names like \pi + x -> \pix or \times + a -> \timesa
+            if prev in _NEEDS_SPACE_AFTER_BEFORE_ALPHA and (tok.isalpha() or tok.isdigit()):
+                parts.append(" ")
+            elif prev in _NEEDS_SPACE_AFTER_BEFORE_ALPHA and tok in ("(", r"\frac", r"\sqrt", r"\pi"):
+                parts.append(" ")
+        parts.append(tok)
+    return "".join(parts)
+
+
+if __name__ == "__main__":
+    sample = [r"\frac", "{", "x", "+", "3", "}", "{", "2", "}", "=", "5"]
+    enc = encode_tokens(sample)
+    dec = decode_ids(enc)
+    assert dec == sample
+    assert VOCAB_SIZE == 32
+    print(f"VOCAB_SIZE={VOCAB_SIZE} | encoded={enc} | latex={tokens_to_latex(dec)}")

@@ -1,57 +1,73 @@
-# InkMath — Handwritten Math OCR & Solver (PyTorch + OpenCV + SymPy)
+# InkMath — 2D Handwritten Math & LaTeX Studio (PyTorch + OpenCV + SymPy)
 
-An end-to-end handwritten math recognition and algebra solver built from scratch in **PyTorch**, paired with an interactive **FastAPI** web studio featuring a graph-paper drawing pad, photo upload with drag-to-crop, CNN tensor inspection, and active-learning fine-tuning on your own handwriting.
+An end-to-end handwritten math recognition and algebra solver built from scratch in **PyTorch**, pairing a **Stage 2 2D Vision-to-LaTeX Transformer** and a **Stage 1.8 20-Class Residual CNN** inside an interactive **FastAPI** web studio with a graph-paper drawing pad, live **KaTeX** rendering, photo upload with drag-to-crop, and active-learning fine-tuning.
 
-## Key Features (Stage 1.8)
+## Dual-Engine Recognition Architecture
 
-* **20-Class Residual CNN with Squeeze-and-Excitation (`MathSymbolCNN-SE`, 405,524 params):** Trained from scratch on real **MNIST** digits (`0–9`), real **HASYv2** handwritten math symbols, realistic Bezier-stroke operators (`+`, `-`, `×`, `÷`, `(`, `)`, `=`, `x`, `y`), plus a dedicated non-math clutter reject class (`noise`) — achieving **99.55% validation**, **99.64% overall test**, and **99.53% real-human test accuracy** (10,436 untouched real MNIST + HASYv2 samples) on an NVIDIA RTX 5060 Laptop GPU.
-* **Calibrated Confidence, 5-View TTA & Syntax Beam Search:**
-  * Post-training **L-BFGS Temperature Scaling** (`T = 0.66`, validation NLL reduced from `0.0548` to `0.0169`) for honest probabilities.
-  * **5-view batched Test-Time Augmentation (TTA)** (`identity`, ±2px shifts, slight ±3° rotations) for more reliable real-photo inference.
-  * **Syntax-guided Top-k Beam Search** rescores ambiguous symbol sequences per line using algebraic grammar priors (`=`, operator/operand cadence, balanced parentheses).
-* **Smart OpenCV Segmentation:**
-  * Adaptive ink extraction for both digital canvas drawings and paper photos (full-photo thresholding prior to crop slicing, `MORPH_OPEN` only to preserve tight `=` bars).
-  * Multi-stroke grouping so `=` (two bars) and `÷` (bar + two dots) stay unified instead of splitting.
-  * Automatic edge-clutter, pen-barrel, and stray-smudge removal on uncropped photos, plus interactive **drag-to-crop** in the browser.
-  * **Tilt-aware multi-line clustering & per-symbol crop deskewing:** Estimates handwriting slant angle, deskews each symbol crop before `32×32` normalization, and groups multi-line steps top-to-bottom.
-* **2D Superscripts & Symbolic Solving (`SymPy`):**
-  * Baseline-relative superscript detection (`x²`, `y²`) and context-aware `×` vs `x` disambiguation.
-  * Evaluates arithmetic, solves equations for `x` or `y`, factors polynomials (`12x²y - 18xy²` → `6xy(2x - 3y)`), auto-closes missing trailing `)`, and verifies multi-line algebra derivations (`Step Verified ✓`).
-* **Human-in-the-Loop Active Learning:** Fix any misread label or superscript flag in the UI, save tiles to your personal handwriting folder, and run **5-epoch experience-replay fine-tuning** (`ml/finetune.py`) with hot weight reload.
+### Stage 2 — End-to-End 2D Vision-to-LaTeX Encoder-Decoder (Default)
+* **Architecture (`Math2DTransformer`, 4,012,544 params):**
+  * **Encoder:** Stride-2 stem + 3-stage Residual CNN with Squeeze-and-Excitation (`SEBlock`) mapping `(1, 96, 384)` normalized expressions into a **`12×24` (`288` visual tokens)** feature map preserving vertical structure for stacked fractions and superscripts.
+  * **2D Sinusoidal Positional Encoding:** Half of `d_model=256` encodes row (`y`), half encodes column (`x`), letting cross-attention distinguish numerator vs. denominator and base vs. exponent.
+  * **Decoder:** 3-layer causal Transformer Decoder (`nhead=8, ffn=768`) generating canonical 32-token LaTeX (`0–9`, `a, b, c, x, y, \pi`, `+`, `-`, `\times`, `\div`, `=`, `(`, `)`, `.`, `\frac`, `\sqrt`, `^`, `{`, `}`) with **Beam Search (`beam_width=4`)**.
+* **Leak-Free Benchmark (1,000 Unseen Held-Out 2D Expressions, RTX 5060 `bfloat16`):**
+  * **Test Token Accuracy:** `99.78%`
+  * **Held-Out Exact ExpRate (`beam=4`):** **`97.90%`** (`combined_2d: 100.0%`, `sqrt: 99.49%`, `polynomial_power: 98.57%`, `linear_eq: 98.20%`, `fraction: 98.06%`, `arithmetic: 92.65%`)
+  * **SymPy Symbolic Equivalence Accuracy:** **`97.90%`**
+* **Zero-Dependency LaTeX → SymPy Solver (`pipeline/latex_solver.py`):** Solves fractional equations (`\frac{x+3}{2}=5 → x = 7`), radical equations (`\sqrt{x+4}=3 → x = 5`), evaluates `\pi` & fractions, factors polynomials (`12x^{2}y - 18xy^{2} → 6xy(2x - 3y)`), and live-solves inline LaTeX edits in the browser with **KaTeX** rendering.
+
+### Stage 1.8 — 20-Class Symbol CNN + OpenCV Pipeline
+* **20-Class Residual CNN (`MathSymbolCNN-SE`, 405,524 params):** Trained from scratch on real **MNIST** (`0–9`), real **HASYv2** handwritten symbols, Bezier operators (`+`, `-`, `×`, `÷`, `(`, `)`, `=`, `x`, `y`), and non-math clutter (`noise`) — achieving **99.55% val**, **99.64% overall test**, and **99.53% real-human test accuracy** (10,436 real test samples).
+* **Calibrated Confidence, 5-View TTA & Syntax Beam Search:** Temperature Scaling (`T = 0.66`), 5-view batched TTA, and grammar-guided sequence rescoring.
+* **Smart OpenCV Segmentation:** Full-photo adaptive thresholding, multi-stroke merging (`=`, `÷`), edge-clutter/smudge removal, tilt-aware multi-line clustering, per-symbol deskewing, and human-in-the-loop **experience-replay fine-tuning**.
 
 ## Training Diagnostics
 
-| Learning Curves | Confusion Matrix |
+| Stage 2 Learning Curves | Stage 2 Held-Out Beam Showcase |
+| :---: | :---: |
+| ![Stage 2 Curves](checkpoints/stage2_curves.png) | ![Stage 2 Predictions](checkpoints/stage2_predictions.png) |
+
+| Stage 1.8 Learning Curves | Stage 1.8 Confusion Matrix |
 | :---: | :---: |
 | ![Training Curves](checkpoints/training_curves.png) | ![Confusion Matrix](checkpoints/confusion_matrix.png) |
 
 ## Project Structure
 
 ```text
+├── ml_stage2/
+│   ├── vocab.py          # Canonical 32-token LaTeX vocabulary & sequence helpers
+│   ├── preprocess_2d.py  # Shared aspect-preserving 96x384 normalizer (train + serve)
+│   ├── synth_2d.py       # Leak-free MNIST/HASYv2/Bezier 2D expression layout synthesizer
+│   ├── model.py          # ResNet-SE (12x24) + 2D Sinusoidal PE + 3-Layer Transformer Decoder
+│   └── train.py          # RTX 5060 bfloat16 training, greedy ExpRate & beam test eval
 ├── ml/
-│   ├── classes.py        # Canonical 20-class definitions (incl. noise) & SymPy token mapping
-│   ├── preprocess.py     # Shared aspect-preserving 32x32 normalizer (train + serve)
-│   ├── dataset.py        # Real MNIST + HASYv2 + Bezier strokes + clutter & elastic augmentations
-│   ├── model.py          # From-scratch 3-stage Residual CNN with SE attention (MathSymbolCNN)
-│   ├── train.py          # CUDA training loop, temperature scaling, curves & confusion matrix
+│   ├── classes.py        # Canonical 20-class definitions (Stage 1.8) & SymPy mapping
+│   ├── preprocess.py     # Shared 32x32 symbol normalizer
+│   ├── dataset.py        # MNIST + HASYv2 + Bezier strokes + clutter & elastic augs
+│   ├── model.py          # 3-stage Residual CNN with SE attention (MathSymbolCNN)
+│   ├── train.py          # CUDA training loop & L-BFGS temperature scaling
 │   └── finetune.py       # Experience-replay fine-tuning on user handwriting samples
 ├── pipeline/
-│   ├── segmenter.py      # Ink extraction, clutter filter, per-symbol tilt deskew & line clustering
-│   ├── solver.py         # Superscript detector, ×/x disambiguation, beam search & SymPy solver
-│   └── recognizer.py     # End-to-end calibrated 5-view TTA + beam search inference wrapper
+│   ├── segmenter.py      # Ink extraction, clutter filter, deskew & line clustering
+│   ├── solver.py         # Stage 1.8 superscript detector, ×/x disambiguation & SymPy solver
+│   ├── recognizer.py     # Stage 1.8 calibrated 5-view TTA + beam search wrapper
+│   ├── latex_solver.py   # Zero-dependency recursive LaTeX -> SymPy solver & equivalence check
+│   └── recognizer_2d.py  # Stage 2 end-to-end 2D Transformer + clutter/deskew wrapper
 ├── app/
-│   ├── server.py         # FastAPI backend (/api/recognize, /api/solve, /api/feedback, /api/finetune)
-│   └── static/           # Graph-paper scratchpad, drag-cropper, CNN inspector & Model Lab
+│   ├── server.py         # FastAPI backend (/api/recognize-2d, /api/solve-latex, /api/recognize, /api/finetune)
+│   └── static/           # Graph-paper studio, Engine Switcher, KaTeX display & Model Lab
 ├── checkpoints/
-│   ├── math_cnn.pt       # Pretrained 20-class weights (~1.6 MB) — ready to run!
-│   └── metrics.json      # Saved training history, calibration stats & per-class test accuracy
+│   ├── math_2d_transformer.pt  # Pretrained Stage 2 2D Transformer (~15 MB)
+│   ├── math_cnn.pt             # Pretrained Stage 1.8 Symbol CNN (~1.6 MB)
+│   ├── stage2_metrics.json     # Stage 2 held-out ExpRate, Symbolic Acc & category stats
+│   └── metrics.json            # Stage 1.8 calibration & per-class test accuracy
 └── tests/
-    └── test_pipeline.py  # Automated solver, beam search, synthetic equation, and route tests
+    ├── test_stage2.py    # Automated Stage 2 vocab, solver, 2D recognition & route tests
+    └── test_pipeline.py  # Automated Stage 1.8 solver, beam search & route tests
 ```
 
 ## Quickstart
 
-Pretrained weights (`checkpoints/math_cnn.pt`) are included, so you can launch the web app immediately after installing dependencies.
+Pretrained checkpoints (`checkpoints/math_2d_transformer.pt` and `checkpoints/math_cnn.pt`) are included, so you can launch the dual-engine web app immediately after installing dependencies.
 
 ```bash
 # 1. Create a virtual environment and install dependencies (Python >= 3.11)
@@ -65,15 +81,18 @@ uv pip install --python .venv/bin/python -e .
 
 Open **http://127.0.0.1:8000** in your browser.
 
-### Optional: Rebuild Dataset, Retrain, or Run Tests
+### Optional: Retrain Models or Run Verification Suites
 
 ```bash
-# Rebuild balanced 20-class dataset (uses MNIST + optional HASYv2 in data/hasyv2/)
-python -m ml.dataset
+# Run Stage 2 verification suite (vocab, LaTeX solver, 2D Transformer & routes)
+python -m tests.test_stage2
 
-# Retrain MathSymbolCNN-SE from scratch + temperature calibration
-python -m ml.train
-
-# Run automated verification suite
+# Run Stage 1.8 verification suite
 python -m tests.test_pipeline
+
+# Generate Stage 2 sample grid + leak-free val/test cache
+python -m ml_stage2.synth_2d
+
+# Retrain Stage 2 2D Vision-to-LaTeX Transformer from scratch
+python -m ml_stage2.train
 ```
