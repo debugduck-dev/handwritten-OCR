@@ -3,11 +3,21 @@
 __pycache__/
 *.py[cod]
 *.egg-info/
+build/
+dist/
 
-# Regenerable raw/cached datasets (~65 MB; run `python -m ml.dataset` to rebuild)
+# Raw/cached datasets, not committed (MNIST and the .npz caches are rebuilt by `python -m ml.dataset`
+# and `python -m ml_stage2.synth_2d`; CROHME by `ml_stage2.crohme_data`; HASYv2 is a manual download,
+# see the README)
 data/mnist/
 data/hasyv2/
+data/crohme_cache/
 data/*.npz
+
+# Personal fine-tuned weights + their sidecar (delete both to revert to the pretrained base) and partial saves
+checkpoints/*.finetuned.pt
+checkpoints/*.finetuned.json
+*.pt.tmp
 
 # Personal handwriting feedback samples
 data/user_samples/

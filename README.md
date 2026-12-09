@@ -1,100 +1,187 @@
-# InkMath — Stage 3 Calculus, Trig & 2D Handwritten Math Studio (PyTorch + OpenCV + SymPy)
+# InkMath — Handwritten Math Recognition & Solver
 
-An end-to-end handwritten math recognition and algebra solver built from scratch in **PyTorch**, pairing a **Stage 2 2D Vision-to-LaTeX Transformer** and a **Stage 1.8 20-Class Residual CNN** inside an interactive **FastAPI** web studio with a graph-paper drawing pad, live **KaTeX** rendering, photo upload with drag-to-crop, and active-learning fine-tuning.
+[![CI](https://github.com/debugduck-dev/handwritten-OCR/actions/workflows/ci.yml/badge.svg)](https://github.com/debugduck-dev/handwritten-OCR/actions/workflows/ci.yml)
 
-## Dual-Engine Recognition Architecture
+Draw or photograph a math expression and InkMath reads it as LaTeX and solves it. Everything is built from scratch in **PyTorch**: a **2D Vision-to-LaTeX Transformer** for whole expressions (fractions, roots, powers, integrals, trig) and a **20-class symbol CNN** for simple one-line equations. A **SymPy** solver and a **FastAPI** web studio (drawing pad, photo upload with crop, live **KaTeX** rendering) sit on top, and the models can be **fine-tuned on your own handwriting** from the browser.
 
-### Stage 3 — End-to-End 2D Calculus, Trig & Algebra Vision-to-LaTeX Transformer (Default)
-* **Architecture (`Math2DTransformer`, 4,017,674 params):**
-  * **Encoder:** Stride-2 stem + 3-stage Residual CNN with Squeeze-and-Excitation (`SEBlock`) mapping `(1, 96, 384)` normalized expressions into a **`12×48` (`576` visual tokens)** feature map preserving stacked fractions, definite integral limits (`\int_{0}^{\frac{\pi}{4}}`), dense touching exponents (`6x^{2}y^{2}`), and looped `2`s.
-  * **2D Sinusoidal Positional Encoding:** Half of `d_model=256` encodes row (`y`), half encodes column (`x`), letting cross-attention distinguish numerator vs. denominator, upper vs. lower integral limits, and base vs. exponent.
-  * **Decoder:** 3-layer causal Transformer Decoder (`nhead=8, ffn=768`) generating canonical **42-token LaTeX** (`0–9`, `a, b, c, d, x, y, z, \pi, \infty`, `+`, `-`, `\times`, `\cdot`, `\div`, `=`, `(`, `)`, `.`, `\frac`, `\sqrt`, `^`, `_`, `{`, `}`, `\int`, `\sin`, `\cos`, `\tan`, `\ln`) with **Beam Search (`beam_width=4`)**, European crossed `7`/`z` + looped `2` synthesis, and pencil-contrast extraction (`adaptive_c=10`).
-* **Leak-Free Benchmark (1,200 Unseen Held-Out 2D Expressions, RTX 5060 `bfloat16`):**
-  * **Test Token Accuracy:** `99.92%`
-  * **Held-Out Exact ExpRate (`beam=4`):** **`98.92%`** (`sqrt: 100.0%`, `polynomial_power: 99.39%`, `calculus_trig: 99.33%`, `arithmetic: 98.96%`, `fraction: 98.34%`, `linear_eq: 98.20%`, `combined_2d: 97.65%`)
-  * **SymPy Symbolic Equivalence Accuracy:** **`99.08%`** (`calculus_trig: 99.66%`)
-* **Stage 2/3 Active Learning (`ml_stage2/finetune_2d.py`):** Fix any recognized LaTeX string inline, click **Save to My 2D Handwriting**, and run **5-epoch experience-replay fine-tuning** directly from the browser with live weight reload.
-* **Zero-Dependency LaTeX → SymPy Calculus & Algebra Solver (`pipeline/latex_solver.py`):** Computes definite & indefinite integrals (`\int_{0}^{\pi}\sin x dx → 2`, `\int (2\cos 2x + \frac{6x}{3x^{2}+1}) dx → sin(2x) + log(3x^2+1) + C`), trig/log identities (`\sin^{2}x + \cos^{2}x = 1 → True`), fractional & radical equations, rational simplification, and polynomial factoring, all live-rendered in **KaTeX**.
+## Results at a glance
 
-### Stage 1.8 — 20-Class Symbol CNN + OpenCV Pipeline
-* **20-Class Residual CNN (`MathSymbolCNN-SE`, 405,524 params):** Trained from scratch on real **MNIST** (`0–9`), real **HASYv2** handwritten symbols, Bezier operators (`+`, `-`, `×`, `÷`, `(`, `)`, `=`, `x`, `y`), and non-math clutter (`noise`) — achieving **99.55% val**, **99.64% overall test**, and **99.53% real-human test accuracy** (10,436 real test samples).
-* **Calibrated Confidence, 5-View TTA & Syntax Beam Search:** Temperature Scaling (`T = 0.66`), 5-view batched TTA, and grammar-guided sequence rescoring.
-* **Smart OpenCV Segmentation:** Full-photo adaptive thresholding, multi-stroke merging (`=`, `÷`), edge-clutter/smudge removal, tilt-aware multi-line clustering, per-symbol deskewing, and human-in-the-loop **experience-replay fine-tuning**.
+All numbers come from `checkpoints/stage2_metrics.json` and `checkpoints/metrics.json` (Stage 3.5 checkpoint, RTX 5060 Laptop GPU).
 
-## Training Diagnostics
+| Model | Test set | Exact match | Token / symbol accuracy |
+|---|---|---|---|
+| 2D Transformer | **Real handwriting** — CROHME 2014/2016/2019, 947 expressions in the supported vocabulary | **18.8%** | 72.8% |
+| 2D Transformer | Synthetic expressions — 1,200 unseen layouts built from held-out MNIST/HASYv2 glyphs | 97.0% | 99.8% |
+| Symbol CNN | Isolated real handwritten symbols — MNIST + HASYv2 test, 10,436 samples | — | 99.5% |
 
-| Stage 2 Learning Curves | Stage 2 Held-Out Beam Showcase |
-| :---: | :---: |
-| ![Stage 2 Curves](checkpoints/stage2_curves.png) | ![Stage 2 Predictions](checkpoints/stage2_predictions.png) |
+**What this means:** the model is excellent on the kind of data it was trained on and weak on freely written real-world expressions; the gap between the first two rows is the main open problem (see [Known limitations](#known-limitations)). Fine-tuning on a handful of your own corrected expressions is how the app adapts to one person's handwriting today.
 
-| Stage 1.8 Learning Curves | Stage 1.8 Confusion Matrix |
-| :---: | :---: |
-| ![Training Curves](checkpoints/training_curves.png) | ![Confusion Matrix](checkpoints/confusion_matrix.png) |
+<details>
+<summary>Per-category and per-year breakdown</summary>
 
-## Project Structure
+| Synthetic category | Exact match |
+|---|---|
+| sqrt | 99.3% |
+| combined 2D | 98.8% |
+| polynomial / power | 98.8% |
+| linear equation | 98.2% |
+| calculus & trig | 97.3% |
+| fraction | 95.0% |
+| arithmetic | 92.7% |
 
-```text
-├── ml_stage2/
-│   ├── vocab.py          # Canonical 42-token Calculus/Trig/Algebra LaTeX vocabulary
-│   ├── preprocess_2d.py  # Shared aspect-preserving 96x384 normalizer (train + serve)
-│   ├── synth_2d.py       # Leak-free MNIST/HASYv2/Bezier 2D expression layout synthesizer
-│   ├── model.py          # ResNet-SE (12x48) + 2D Sinusoidal PE + 3-Layer Transformer Decoder
-│   ├── finetune_2d.py    # Experience-replay 2D active learning on user expressions
-│   └── train.py          # RTX 5060 bfloat16 training, greedy ExpRate & beam test eval
-├── ml/
-│   ├── classes.py        # Canonical 20-class definitions (Stage 1.8) & SymPy mapping
-│   ├── preprocess.py     # Shared 32x32 symbol normalizer
-│   ├── dataset.py        # MNIST + HASYv2 + Bezier strokes + clutter & elastic augs
-│   ├── model.py          # 3-stage Residual CNN with SE attention (MathSymbolCNN)
-│   ├── train.py          # CUDA training loop & L-BFGS temperature scaling
-│   └── finetune.py       # Experience-replay fine-tuning on user handwriting samples
-├── pipeline/
-│   ├── segmenter.py      # Ink extraction, clutter filter, deskew & line clustering
-│   ├── solver.py         # Stage 1.8 superscript detector, ×/x disambiguation & SymPy solver
-│   ├── recognizer.py     # Stage 1.8 calibrated 5-view TTA + beam search wrapper
-│   ├── latex_solver.py   # Zero-dependency recursive LaTeX -> SymPy solver & equivalence check
-│   └── recognizer_2d.py  # Stage 2 end-to-end 2D Transformer + clutter/deskew wrapper
-├── app/
-│   ├── server.py         # FastAPI backend (/api/recognize-2d, /api/solve-latex, /api/recognize, /api/finetune)
-│   └── static/           # Graph-paper studio, Engine Switcher, KaTeX display & Model Lab
-├── checkpoints/
-│   ├── math_2d_transformer.pt  # Pretrained Stage 2 2D Transformer (~15 MB)
-│   ├── math_cnn.pt             # Pretrained Stage 1.8 Symbol CNN (~1.6 MB)
-│   ├── stage2_metrics.json     # Stage 2 held-out ExpRate, Symbolic Acc & category stats
-│   └── metrics.json            # Stage 1.8 calibration & per-class test accuracy
-└── tests/
-    ├── test_stage2.py    # Automated Stage 2 vocab, solver, 2D recognition & route tests
-    └── test_pipeline.py  # Automated Stage 1.8 solver, beam search & route tests
+| CROHME test year | Exact match |
+|---|---|
+| 2014 | 16.8% |
+| 2016 | 17.6% |
+| 2019 | 22.2% |
+
+</details>
+
+## How it works
+
+```mermaid
+flowchart LR
+    A[Canvas drawing<br/>or photo] --> B[OpenCV cleanup<br/>threshold · clutter removal · deskew]
+    B --> C{Engine}
+    C -->|default| D[Normalize to 96×384]
+    D --> E[ResNet-SE encoder<br/>12×48 visual tokens + 2D positional encoding]
+    E --> F[3-layer Transformer decoder<br/>beam search → LaTeX]
+    C -->|symbol mode| G[Segment symbols<br/>→ 32×32 tiles]
+    G --> H[Symbol CNN + 5-view TTA<br/>grammar-guided beam search]
+    F --> I[LaTeX → SymPy parser]
+    H --> I
+    I --> J[Solver worker process<br/>10 s limit]
+    J --> K[Answer rendered with KaTeX]
 ```
+
+### 2D Vision-to-LaTeX Transformer (default engine)
+* **`Math2DTransformer`, 4.0 M parameters.** A stride-2 stem and 3-stage residual CNN with squeeze-and-excitation turns a `1×96×384` image into a `12×48` grid (576 visual tokens). Half of the 256-dim positional encoding describes the row and half the column, so attention can tell numerator from denominator and base from exponent. A 3-layer decoder generates a 42-token LaTeX vocabulary (`0–9`, `a b c d x y z`, `\pi \infty`, `+ - \times \cdot \div = ( ) .`, `\frac \sqrt ^ _ { }`, `\int \sin \cos \tan \ln`) with beam search (width 4).
+* **Training data:** synthetic expressions composed from MNIST digits, HASYv2 symbols and Bézier-drawn operators, with strictly separated train/val/test glyph pools, mixed with 35% real CROHME training expressions.
+
+### Symbol CNN (one-line equations)
+* **`MathSymbolCNN-SE`, 405 K parameters**, trained on MNIST, HASYv2 and synthetic operators plus a `noise` class for smudges. Temperature-scaled confidence (T = 0.66), 5-view test-time augmentation and grammar-guided beam search over each line.
+
+### Solver
+* A small recursive-descent LaTeX → SymPy parser (`pipeline/latex_solver.py`) evaluates arithmetic, solves equations, factors polynomials, checks identities and multi-line derivations, and computes definite and indefinite integrals.
+* Solves run in a separate worker process (`pipeline/safe_solve.py`) with a 10-second limit (time spent waiting behind another request's solve counts toward it), and recognition runs off the server's event loop, so a slow input never freezes the server. As a quick first filter, any written numeric exponent above 100 (e.g. `9^{9^{9^{9}}}`, or a long run of raised digits in symbol mode) is rejected before SymPy sees it; the time limit is the real guard.
+
+### Learning from your handwriting
+* Correct a result, save it, and fine-tune from the browser. Training mixes your samples with replayed synthetic data to avoid forgetting.
+* Fine-tuned weights go to `checkpoints/*.finetuned.pt`, with a small `*.finetuned.json` sidecar holding the run count (both git-ignored); the pretrained checkpoints and their tracked metrics are never modified. **Delete both files to go back to the base model**; the running server switches back the next time the page is reloaded.
+* A fine-tune is tied to the base checkpoint it started from (the sidecar stores its SHA-256). If the base model changes, for example after `git pull` or a retrain, the old fine-tune is ignored instead of hiding the new model.
+* A run is discarded automatically if validation accuracy drops by more than 0.2 points (2D model, token accuracy) or 0.5 points (symbol CNN).
 
 ## Quickstart
 
-Pretrained checkpoints (`checkpoints/math_2d_transformer.pt` and `checkpoints/math_cnn.pt`) are included, so you can launch the dual-engine web app immediately after installing dependencies.
+Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/). Pretrained checkpoints are included, so no training is needed to run the app. An NVIDIA GPU is optional; recognition takes well under a second on a GPU and a few seconds on CPU.
 
-```bash
-# 1. Create a virtual environment and install dependencies (Python >= 3.11)
+**Windows (PowerShell)**
+```powershell
 uv venv .venv
-uv pip install --python .venv/bin/python -e .
-# (On Windows PowerShell: .venv\Scripts\python.exe instead of .venv/bin/python)
+# NVIDIA GPU: install the CUDA build of PyTorch first (skip this line for CPU-only)
+uv pip install --python .venv\Scripts\python.exe torch torchvision --index-url https://download.pytorch.org/whl/cu128
+uv pip install --python .venv\Scripts\python.exe -e .
+.venv\Scripts\python.exe -m uvicorn app.server:app --host 127.0.0.1 --port 8000
+```
 
-# 2. Launch the web app
+**macOS / Linux**
+```bash
+uv venv .venv
+# NVIDIA GPU on Linux: install the CUDA build first (skip on macOS or for CPU-only)
+uv pip install --python .venv/bin/python torch torchvision --index-url https://download.pytorch.org/whl/cu128
+uv pip install --python .venv/bin/python -e .
 .venv/bin/python -m uvicorn app.server:app --host 127.0.0.1 --port 8000
 ```
 
-Open **http://127.0.0.1:8000** in your browser.
+Then open **http://127.0.0.1:8000**.
 
-### Optional: Retrain Models or Run Verification Suites
+To reproduce the exact tested environment (Windows, Python 3.13, CUDA 12.8), install from `requirements-lock.txt` as described at the top of that file.
+
+## Configuration and running it for others
+
+By default the app is a private local studio: anyone who can reach it can save samples and fine-tune. Before exposing it beyond `127.0.0.1`, set these environment variables:
+
+| Variable | Default | Effect |
+|---|---|---|
+| `INKMATH_TRAINING_ENABLED` | `1` | `0` disables saving samples and fine-tuning (routes return 403, buttons are hidden). **Use `0` for a public demo.** |
+| `INKMATH_ADMIN_TOKEN` | unset | When set, saving and fine-tuning require the header `X-Admin-Token` (printable ASCII). The browser asks for it once. |
+| `INKMATH_MAX_UPLOAD_MB` | `10` | Largest accepted image upload. Larger request bodies are refused before they are read. |
+| `INKMATH_MAX_IMAGE_MPIX` | `40` | Largest accepted image, in megapixels. Only PNG, JPEG, WebP and BMP are accepted, and the size is read from the header before decoding (guards against decompression bombs). |
+| `INKMATH_RATE_LIMIT_PER_MIN` | `120` | POST requests allowed per client IP per minute (`0` turns the limit off). Live re-solving while you edit has its own allowance of the same size. |
+
+The rate limit is kept in memory per server process; behind a load balancer with several workers, put a limit at the proxy as well. Behind a reverse proxy, run uvicorn with `--forwarded-allow-ips` set to the proxy's address so the limit applies per real client, not per proxy.
+
+## Testing
 
 ```bash
-# Run Stage 2 verification suite (vocab, LaTeX solver, 2D Transformer & routes)
-python -m tests.test_stage2
-
-# Run Stage 1.8 verification suite
-python -m tests.test_pipeline
-
-# Generate Stage 2 sample grid + leak-free val/test cache
-python -m ml_stage2.synth_2d
-
-# Retrain Stage 2 2D Vision-to-LaTeX Transformer from scratch
-python -m ml_stage2.train
+uv pip install --python .venv/bin/python pytest httpx2 "ruff==0.17.6" pre-commit   # Windows: .venv\Scripts\python.exe
+uv run --no-sync python -m pytest -m "not slow"   # ~30 s; needs only the committed checkpoints
+uv run --no-sync python -m pytest                 # also runs end-to-end tests on rendered handwriting (needs data/, below)
+uv run --no-sync ruff check .
 ```
+
+`uv run --no-sync` runs the commands with the project's `.venv` without changing what is installed.
+
+The suite covers the solver (including pathological inputs and the timeout worker), every API route, upload and body-size limits, training access control, the rate limiter, the fine-tune regression gate and checkpoint selection, preprocessing, and the LaTeX vocabulary. Tests marked `slow` need the MNIST and HASYv2 datasets under `data/` (see Retraining) and are skipped automatically when those are missing. CI runs lint and the fast tests on Python 3.11 and 3.13 for every push to `main` and every pull request.
+
+Optional: `uv run --no-sync pre-commit install` runs the linter and fast tests before each commit.
+
+## Retraining
+
+```bash
+python -m ml.dataset          # download MNIST and build the symbol dataset (~0.45 GB under data/ with HASYv2)
+python -m ml.train            # retrain the symbol CNN
+python -m ml_stage2.synth_2d  # build the fixed synthetic val/test sets
+python -m ml_stage2.train --use-crohme --epochs 12 --epoch-size 16000 --lr 4e-4 --resume checkpoints/math_2d_transformer.pt
+                              # fine-tune the 2D Transformer with 35% real CROHME data
+                              # (downloads the ~0.8 GB CROHME set on first run)
+```
+
+**HASYv2 is a manual download.** MNIST and CROHME are fetched automatically, HASYv2 is not: download `HASYv2.tar.bz2` from <https://zenodo.org/records/259444> and extract it into `data/hasyv2/`, so that `data/hasyv2/hasy-data-labels.csv` exists, *before* running the commands above. Without it the symbol dataset is built from MNIST and synthetic strokes only (the script prints `HASYv2 not found on disk`), and retraining would replace the shipped model with a weaker one. If you add HASYv2 later, delete `data/*.npz` so the cached dataset is rebuilt.
+
+**Warning:** `ml_stage2.train` writes straight to `checkpoints/math_2d_transformer.pt`. Without `--use-crohme` it trains on synthetic data only, which makes real-handwriting accuracy worse. The shipped 2D model came from a chain of warm-started runs (each stage resumed from the previous one with `--resume`); the command above repeats the last step, so it continues from the current checkpoint rather than reproducing it from scratch. A single from-scratch command is planned.
+
+Retraining a model deletes its old `.finetuned.pt` file (and sidecar), because fine-tuned weights belong to the previous base model.
+
+## Training diagnostics
+
+| 2D Transformer learning curves | 2D Transformer held-out predictions |
+| :---: | :---: |
+| ![Stage 2 Curves](checkpoints/stage2_curves.png) | ![Stage 2 Predictions](checkpoints/stage2_predictions.png) |
+
+| Symbol CNN learning curves | Symbol CNN confusion matrix |
+| :---: | :---: |
+| ![Training Curves](checkpoints/training_curves.png) | ![Confusion Matrix](checkpoints/confusion_matrix.png) |
+
+## Project structure
+
+```text
+├── app/
+│   ├── server.py         # FastAPI routes
+│   ├── security.py       # upload/size limits, rate limiting, training access control
+│   └── static/           # drawing pad, engine switcher, KaTeX display, model lab
+├── pipeline/
+│   ├── recognizer_2d.py  # 2D Transformer inference + photo cleanup/deskew
+│   ├── recognizer.py     # symbol CNN inference (calibration, TTA, beam search)
+│   ├── segmenter.py      # ink extraction, clutter filtering, line clustering
+│   ├── latex_solver.py   # LaTeX → SymPy parser and solver
+│   ├── solver.py         # symbol-sequence solver (superscripts, × vs x)
+│   └── safe_solve.py     # runs solvers in a worker process with a time limit
+├── ml_stage2/            # 2D Transformer: vocab, synthesis, CROHME loader, model, training, fine-tuning
+├── ml/                   # symbol CNN: classes, dataset, model, training, fine-tuning
+├── checkpoints/          # pretrained weights (*.pt), metrics and plots
+├── tests/                # pytest suite (see Testing)
+└── .github/workflows/    # CI
+```
+
+## Known limitations
+
+* **Real handwriting accuracy is low (18.8% exact match on CROHME).** Most training data is synthetic, so the model is much better on clean, regular glyphs than on natural handwriting. More real training data, stronger augmentation and a larger encoder are the planned next steps.
+* **Limited vocabulary:** 42 tokens. No Greek letters besides π, no matrices, limits, sums or multi-letter variables.
+* **One expression at a time** (plus simple multi-line derivations); no full-page documents.
+* The fine-tune tolerances (0.2 / 0.5 points) are fixed constants in `ml_stage2/finetune_2d.py` and `ml/finetune.py`.
+* The rate limiter is in-memory and per process.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
