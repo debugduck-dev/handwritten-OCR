@@ -119,7 +119,7 @@ function setEngine(engine, autoRun = true) {
 
   engStage2Btn.classList.toggle("active", isS2);
   engStage1Btn.classList.toggle("active", !isS2);
-  brandStage.textContent = isS2 ? "Stage 2 · 2D Transformer" : "Stage 1.8 · Symbol CNN";
+  brandStage.textContent = isS2 ? "Stage 3 · Calculus & 2D LaTeX" : "Stage 1.8 · Symbol CNN";
 
   boxesControl.hidden = isS2;
   stage2Inspector.hidden = !isS2;
@@ -128,9 +128,9 @@ function setEngine(engine, autoRun = true) {
 
   if (isS2) {
     placeholderMain.innerHTML =
-      'Draw a 2D equation here — try a stacked fraction, <span class="mono">√(x + 4) = 3</span>, or <span class="mono">x² - 9 = 0</span>';
+      'Draw a 2D equation or integral — try <span class="mono">∫ sin x dx</span>, a stacked fraction, or <span class="mono">√(x + 4) = 3</span>';
     placeholderSub.innerHTML =
-      'End-to-end 2D LaTeX Transformer supports <span class="mono">\\frac</span>, <span class="mono">\\sqrt</span>, <span class="mono">x²</span>, <span class="mono">a b c x y π</span> &amp; touching strokes.';
+      'End-to-end 2D LaTeX Transformer supports <span class="mono">\\int</span>, <span class="mono">\\sin \\cos \\tan \\ln</span>, <span class="mono">\\frac</span>, <span class="mono">\\sqrt</span>, <span class="mono">x² π ∞</span> &amp; drag-to-crop photos.';
   } else {
     placeholderMain.innerHTML =
       'Draw an equation here — try <span class="mono">14 + 28</span>, <span class="mono">18 ÷ 3</span>, or <span class="mono">2x + 5 = 13</span>';
@@ -499,6 +499,7 @@ function renderSolveOutput(data, inferenceMs = null, useLatex = false) {
 
   const labelMap = {
     evaluation: "Evaluated Answer",
+    integral: "Evaluated Integral",
     equation: "Solved Equation",
     identity: "Equality Check",
     simplified: "Simplified Expression",

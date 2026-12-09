@@ -28,18 +28,22 @@ VOCAB: list[str] = [
     "+", "-", r"\times", r"\cdot", r"\div", "=", "(", ")", ".",
     # 2D structure tokens (5)
     r"\frac", r"\sqrt", "^", "{", "}",
+    # Stage 3 Calculus & Trig tokens (8)
+    r"\int", "_", r"\sin", r"\cos", r"\tan", r"\ln", "d", r"\infty",
 ]
 
 PAD_ID: int = 0
 BOS_ID: int = 1
 EOS_ID: int = 2
-VOCAB_SIZE: int = len(VOCAB)  # 34
-MAX_SEQ_LEN: int = 64
+VOCAB_SIZE: int = len(VOCAB)  # 42
+MAX_SEQ_LEN: int = 72
 
 TOKEN_TO_ID: dict[str, int] = {tok: idx for idx, tok in enumerate(VOCAB)}
 ID_TO_TOKEN: dict[int, str] = {idx: tok for idx, tok in enumerate(VOCAB)}
 
-_NEEDS_SPACE_AFTER_BEFORE_ALPHA = {r"\pi", r"\times", r"\cdot", r"\div"}
+_NEEDS_SPACE_AFTER_BEFORE_ALPHA = {
+    r"\pi", r"\times", r"\cdot", r"\div", r"\int", r"\sin", r"\cos", r"\tan", r"\ln", r"\infty",
+}
 
 
 def encode_tokens(tokens: list[str]) -> list[int]:
@@ -84,11 +88,11 @@ def tokens_to_latex(tokens: list[str]) -> str:
     return "".join(parts)
 
 
-_VOCAB_LATEX_RE = re.compile(r"\s*(?:(\\[a-zA-Z]+)|([0-9a-zA-Z+\-=().^{}]))")
+_VOCAB_LATEX_RE = re.compile(r"\s*(?:(\\[a-zA-Z]+)|([0-9a-zA-Z+\-=().^{}_]))")
 
 
 def latex_to_tokens(latex: str) -> list[str]:
-    """Parse canonical Stage 2 LaTeX into a validated list of VOCAB tokens."""
+    """Parse canonical Stage 2/3 LaTeX into a validated list of VOCAB tokens."""
     s = latex.strip()
     if not s:
         raise ValueError("LaTeX expression cannot be empty.")
@@ -99,6 +103,8 @@ def latex_to_tokens(latex: str) -> list[str]:
         .replace("⋅", r"\cdot ")
         .replace("÷", r"\div ")
         .replace("π", r"\pi ")
+        .replace("∫", r"\int ")
+        .replace("∞", r"\infty ")
         .replace("−", "-")
         .replace("²", "^{2}")
         .replace("³", "^{3}")
@@ -112,22 +118,22 @@ def latex_to_tokens(latex: str) -> list[str]:
             continue
         m = _VOCAB_LATEX_RE.match(s, pos)
         if not m:
-            raise ValueError(f"Unsupported symbol {s[pos]!r} for Stage 2 vocabulary.")
+            raise ValueError(f"Unsupported symbol {s[pos]!r} for Stage 2/3 vocabulary.")
         pos = m.end()
         tok = m.group(1) if m.group(1) is not None else m.group(2)
         if tok not in TOKEN_TO_ID:
-            raise ValueError(f"Unsupported Stage 2 token {tok!r}.")
+            raise ValueError(f"Unsupported Stage 2/3 token {tok!r}.")
         raw_tokens.append(tok)
 
-    # Canonicalize bare single-token exponents (e.g. x^2 -> x^{2})
+    # Canonicalize bare single-token exponents/subscripts (e.g. x^2 -> x^{2}, _0 -> _{0})
     tokens: list[str] = []
     i = 0
     while i < len(raw_tokens):
         tok = raw_tokens[i]
         tokens.append(tok)
-        if tok == "^":
+        if tok in ("^", "_"):
             if i + 1 >= len(raw_tokens):
-                raise ValueError("Exponent '^' missing target.")
+                raise ValueError(f"Script {tok!r} missing target.")
             if raw_tokens[i + 1] != "{":
                 tokens.extend(["{", raw_tokens[i + 1], "}"])
                 i += 2
@@ -144,10 +150,9 @@ if __name__ == "__main__":
     enc = encode_tokens(sample)
     dec = decode_ids(enc)
     assert dec == sample
-    assert VOCAB_SIZE == 34
+    assert VOCAB_SIZE == 42
     assert tokens_to_latex(["7", "z", r"\cdot", "3", "x"]) == r"7z\cdot 3x"
-    assert latex_to_tokens(r"\frac{2x^2}{6x^{2}y^2} \cdot 7z = 0") == [
-        r"\frac", "{", "2", "x", "^", "{", "2", "}", "}", "{", "6", "x", "^", "{", "2", "}", "y", "^", "{", "2", "}", "}",
-        r"\cdot", "7", "z", "=", "0",
+    assert latex_to_tokens(r"\int_0^{\frac{\pi}{4}}(2\cos 2x+\frac{6x}{3x^{2}+1})dx")[:8] == [
+        r"\int", "_", "{", "0", "}", "^", "{", r"\frac",
     ]
     print(f"VOCAB_SIZE={VOCAB_SIZE} | encoded={enc} | latex={tokens_to_latex(dec)}")

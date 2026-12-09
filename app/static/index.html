@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>InkMath — 2D Handwritten Math &amp; LaTeX Studio</title>
+  <title>InkMath — Stage 3 Calculus, Trig &amp; 2D LaTeX Studio</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
-  <link rel="stylesheet" href="/static/styles.css?v=4" />
+  <link rel="stylesheet" href="/static/styles.css?v=5" />
 </head>
 <body>
   <header class="topbar">
@@ -24,7 +24,7 @@
         </span>
         <span class="brand-name">InkMath</span>
         <span class="brand-sep" aria-hidden="true">/</span>
-        <span class="brand-stage" id="brand-stage">Stage 2 · 2D Transformer</span>
+        <span class="brand-stage" id="brand-stage">Stage 3 · Calculus &amp; 2D LaTeX</span>
       </div>
 
       <nav class="mode-tabs" role="tablist" aria-label="Workspace views">
@@ -50,7 +50,7 @@
         <div class="tool-group">
           <div class="engine-switch" role="group" aria-label="Recognition engine">
             <button id="eng-stage2" type="button" class="eng-btn active" data-engine="stage2">
-              Stage 2 · 2D LaTeX
+              Stage 3 · 2D LaTeX
             </button>
             <button id="eng-stage1" type="button" class="eng-btn" data-engine="stage1">
               Stage 1.8 · Symbol CNN
@@ -92,8 +92,8 @@
         <canvas id="draw-canvas" aria-label="Handwritten math drawing canvas"></canvas>
         <canvas id="overlay-canvas" aria-hidden="true"></canvas>
         <div class="canvas-placeholder" id="canvas-placeholder">
-          <p class="placeholder-main" id="placeholder-main">Draw a 2D equation here — try a stacked fraction, <span class="mono">√(x + 4) = 3</span>, or <span class="mono">x² - 9 = 0</span></p>
-          <p class="placeholder-sub" id="placeholder-sub">End-to-end 2D LaTeX Transformer supports <span class="mono">\frac</span>, <span class="mono">\sqrt</span>, <span class="mono">x²</span>, <span class="mono">a b c x y π</span> &amp; touching strokes.</p>
+          <p class="placeholder-main" id="placeholder-main">Draw a 2D equation or integral — try <span class="mono">∫ sin x dx</span>, a stacked fraction, or <span class="mono">√(x + 4) = 3</span></p>
+          <p class="placeholder-sub" id="placeholder-sub">End-to-end 2D LaTeX Transformer supports <span class="mono">\int</span>, <span class="mono">\sin \cos \tan \ln</span>, <span class="mono">\frac</span>, <span class="mono">\sqrt</span>, <span class="mono">x² π ∞</span> &amp; drag-to-crop photos.</p>
         </div>
         <div class="photo-banner" id="photo-banner" hidden>
           <span>Drag on photo to crop</span>
@@ -327,6 +327,6 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-  <script src="/static/app.js?v=4"></script>
+  <script src="/static/app.js?v=5"></script>
 </body>
 </html>

@@ -53,10 +53,30 @@ STAGE2_HASYV2_MAP: dict[str, str] = {
     "x": "x",
     "y": "y",
     "z": "z",
+    r"\int": r"\int",
+    r"\infty": r"\infty",
+    "d": "d",
+    "s": "s",
+    "i": "i",
+    "n": "n",
+    "o": "o",
+    "l": "l",
 }
 
-SYNTH_SUPPORTED = {"2", "7", "+", "-", r"\times", r"\cdot", r"\div", "=", "(", ")", ".", "x", "y", "z", "a", "b", "c", r"\pi"}
-CATEGORIES = ("arithmetic", "linear_eq", "polynomial_power", "fraction", "sqrt", "combined_2d")
+SYNTH_SUPPORTED = {
+    "2", "7", "+", "-", r"\times", r"\cdot", r"\div", "=", "(", ")", ".",
+    "x", "y", "z", "a", "b", "c", r"\pi",
+    r"\int", r"\infty", "d", "s", "i", "n", "o", "t", "l",
+}
+CATEGORIES = (
+    "arithmetic",
+    "linear_eq",
+    "polynomial_power",
+    "fraction",
+    "sqrt",
+    "combined_2d",
+    "calculus_trig",
+)
 
 
 # ---------------------------------------------------------------------------
@@ -318,6 +338,92 @@ def _synth_tight_glyph(tok: str, rng: np.random.Generator) -> np.ndarray:
             r = max(3, int(round(rng.uniform(4.0, 7.0))))
             cv2.circle(canvas, (int(c), int(c)), r, 255, thickness=max(2, int(rng.integers(2, 4))), lineType=cv2.LINE_AA)
 
+    elif tok == r"\int":
+        # Tall slender S-shaped integral sign with top-right & bottom-left hooks
+        hh = rng.uniform(30, 35)
+        hw = rng.uniform(8, 13)
+        pts = np.array([
+            [c + hw * 0.95, c - hh * 0.80],
+            [c + hw * 0.45, c - hh],
+            [c + hw * 0.10, c - hh * 0.78],
+            [c, c],
+            [c - hw * 0.12, c + hh * 0.78],
+            [c - hw * 0.50, c + hh],
+            [c - hw * 0.95, c + hh * 0.78],
+        ], dtype=np.float32)
+        _draw_polyline_jitter(canvas, pts, rng, thickness)
+        canvas = _apply_mild_jitter(canvas, rng, 7.0)
+
+    elif tok == r"\infty":
+        t = np.linspace(0, 2 * math.pi, 32)
+        rx = rng.uniform(22, 29)
+        ry = rng.uniform(11, 16)
+        pts = np.stack([c + rx * np.cos(t), c + ry * np.sin(2 * t)], axis=1).astype(np.float32)
+        _draw_polyline_jitter(canvas, pts, rng, thickness)
+        canvas = _apply_mild_jitter(canvas, rng, 8.0)
+
+    elif tok == "d":
+        # Round lower bowl + tall right stem
+        rx, ry = rng.uniform(11, 15), rng.uniform(11, 15)
+        cx_b, cy_b = c - 3, c + 10
+        thetas = np.linspace(0, 2 * math.pi, 18)
+        pts = np.stack([cx_b + rx * np.cos(thetas), cy_b + ry * np.sin(thetas)], axis=1)
+        _draw_polyline_jitter(canvas, pts, rng, thickness)
+        x_st = cx_b + rx
+        _draw_hand_stroke(canvas, (x_st, c - rng.uniform(24, 30)), (x_st + 2, cy_b + ry), rng, thickness, bend=0.04)
+        canvas = _apply_mild_jitter(canvas, rng, 9.0)
+
+    elif tok == "s":
+        hw, hh = rng.uniform(11, 16), rng.uniform(16, 22)
+        pts = np.array([
+            [c + hw * 0.85, c - hh * 0.72],
+            [c, c - hh],
+            [c - hw * 0.85, c - hh * 0.50],
+            [c, c],
+            [c + hw * 0.85, c + hh * 0.50],
+            [c, c + hh],
+            [c - hw * 0.85, c + hh * 0.72],
+        ], dtype=np.float32)
+        _draw_polyline_jitter(canvas, pts, rng, thickness)
+        canvas = _apply_mild_jitter(canvas, rng, 9.0)
+
+    elif tok == "i":
+        hh = rng.uniform(12, 17)
+        _draw_hand_stroke(canvas, (c, c - hh * 0.4), (c + rng.uniform(-2, 2), c + hh), rng, thickness, bend=0.05)
+        _draw_dot(canvas, c + rng.uniform(-2, 2), c - hh * 1.15, rng, rng.uniform(3.2, 5.2))
+        canvas = _apply_mild_jitter(canvas, rng, 8.0)
+
+    elif tok == "n":
+        hw, hh = rng.uniform(12, 17), rng.uniform(14, 19)
+        _draw_hand_stroke(canvas, (c - hw, c - hh), (c - hw, c + hh), rng, thickness, bend=0.04)
+        pts = np.array([
+            [c - hw, c - hh * 0.3],
+            [c, c - hh],
+            [c + hw, c - hh * 0.35],
+            [c + hw, c + hh],
+        ], dtype=np.float32)
+        _draw_polyline_jitter(canvas, pts, rng, thickness)
+        canvas = _apply_mild_jitter(canvas, rng, 9.0)
+
+    elif tok == "o":
+        rx, ry = rng.uniform(12, 17), rng.uniform(13, 18)
+        thetas = np.linspace(0, 2 * math.pi, 20)
+        pts = np.stack([c + rx * np.cos(thetas), c + ry * np.sin(thetas)], axis=1)
+        _draw_polyline_jitter(canvas, pts, rng, thickness)
+        canvas = _apply_mild_jitter(canvas, rng, 9.0)
+
+    elif tok == "t":
+        hh = rng.uniform(22, 28)
+        hw = rng.uniform(11, 16)
+        _draw_hand_stroke(canvas, (c, c - hh), (c + rng.uniform(2, 6), c + hh), rng, thickness, ctrl_override=(c - 2, c + hh * 0.7), tremor=0.4)
+        _draw_hand_stroke(canvas, (c - hw, c - hh * 0.35), (c + hw, c - hh * 0.35), rng, thickness, bend=0.05)
+        canvas = _apply_mild_jitter(canvas, rng, 8.0)
+
+    elif tok == "l":
+        hh = rng.uniform(22, 29)
+        _draw_hand_stroke(canvas, (c - 2, c - hh), (c + rng.uniform(2, 7), c + hh), rng, thickness, ctrl_override=(c - 2, c + hh * 0.8), tremor=0.4)
+        canvas = _apply_mild_jitter(canvas, rng, 8.0)
+
     else:
         raise ValueError(f"Unsupported synthetic glyph: {tok!r}")
 
@@ -479,17 +585,35 @@ def _resize_to_width(patch: np.ndarray, target_w: float, max_h: float | None = N
 
 
 def _render_symbol_box(tok: str, scale: float, bank: GlyphBank, split: str, rng: np.random.Generator) -> RenderedBox:
+    if tok in (r"\sin", r"\cos", r"\tan", r"\ln"):
+        word = tok[1:]
+        letter_boxes = [_render_symbol_box(ch, scale, bank, split, rng) for ch in word]
+        word_box = _concat_boxes(letter_boxes, scale * 0.78, rng, extra_pad_ops=False)
+        return RenderedBox(img=word_box.img, baseline_y=word_box.baseline_y, tokens=[tok])
+
     raw = bank.sample(tok, split, rng)
     unit = BASE_H * scale
 
-    if tok.isdigit() or tok == "b":
+    if tok.isdigit() or tok in ("b", "d", "t", "l"):
         target_h = unit * float(rng.uniform(0.88, 1.05))
         img = _resize_to_height(raw, target_h, max_w=unit * 1.15)
         baseline_y = float(img.shape[0]) - 1.0
-    elif tok in ("x", "z", "a", "c", r"\pi"):
+    elif tok in ("x", "z", "a", "c", "s", "n", "o", r"\pi"):
         target_h = unit * float(rng.uniform(0.68, 0.84))
         img = _resize_to_height(raw, target_h, max_w=unit * 1.15)
         baseline_y = float(img.shape[0]) - 1.0
+    elif tok == "i":
+        target_h = unit * float(rng.uniform(0.84, 1.00))
+        img = _resize_to_height(raw, target_h, max_w=unit * 0.50)
+        baseline_y = float(img.shape[0]) - 1.0
+    elif tok == r"\infty":
+        target_h = unit * float(rng.uniform(0.55, 0.72))
+        img = _resize_to_height(raw, target_h, max_w=unit * 1.25)
+        baseline_y = 0.5 * float(img.shape[0]) + 0.42 * unit
+    elif tok == r"\int":
+        target_h = unit * float(rng.uniform(1.65, 2.15))
+        img = _resize_to_height(raw, target_h, max_w=unit * 0.90)
+        baseline_y = 0.5 * float(img.shape[0]) + 0.42 * unit
     elif tok == r"\cdot":
         target_h = max(4.0, unit * float(rng.uniform(0.16, 0.28)))
         img = _resize_to_height(raw, target_h, max_w=unit * 0.34)
@@ -691,6 +815,69 @@ def _render_sqrt(inner: RenderedBox, scale: float, rng: np.random.Generator) -> 
     )
 
 
+def _render_integral(
+    lower: RenderedBox | None,
+    upper: RenderedBox | None,
+    integrand: RenderedBox,
+    diff_var: str | None,
+    scale: float,
+    bank: GlyphBank,
+    split: str,
+    rng: np.random.Generator,
+) -> RenderedBox:
+    int_box = _render_symbol_box(r"\int", scale, bank, split, rng)
+
+    # Position optional upper/lower limits tucked cleanly to the top-right / bottom-right of \int
+    x_int = 0
+    lim_x = int_box.w + max(1, int(round(rng.uniform(-2, 3) * scale)))
+
+    upper_top = (0.14 * int_box.h - 0.5 * upper.h) if upper is not None else 0.0
+    lower_bot = (0.90 * int_box.h + 0.45 * lower.h) if lower is not None else float(int_box.h)
+
+    min_y = min(0.0, upper_top)
+    max_y = max(
+        float(int_box.h),
+        lower_bot,
+        (upper_top + upper.h) if upper is not None else 0.0,
+    )
+
+    head_h = max(int_box.h, int(math.ceil(max_y - min_y)) + 2)
+    head_w = max(int_box.w, lim_x + max(upper.w if upper else 0, lower.w if lower else 0))
+    head_canvas = np.zeros((head_h, head_w), dtype=np.uint8)
+
+    iy0 = max(0, int(round(-min_y)))
+    head_canvas[iy0 : iy0 + int_box.h, x_int : x_int + int_box.w] = int_box.img
+    if upper is not None:
+        uy0 = max(0, min(head_h - upper.h, int(round(upper_top - min_y))))
+        head_canvas[uy0 : uy0 + upper.h, lim_x : lim_x + upper.w] = np.maximum(
+            head_canvas[uy0 : uy0 + upper.h, lim_x : lim_x + upper.w], upper.img
+        )
+    if lower is not None:
+        ly0 = max(0, min(head_h - lower.h, int(round(lower_bot - lower.h - min_y))))
+        head_canvas[ly0 : ly0 + lower.h, lim_x : lim_x + lower.w] = np.maximum(
+            head_canvas[ly0 : ly0 + lower.h, lim_x : lim_x + lower.w], lower.img
+        )
+
+    above = float(iy0) + int_box.baseline_y
+
+    head_toks = [r"\int"]
+    if lower is not None:
+        head_toks += ["_", "{"] + lower.tokens + ["}"]
+    if upper is not None:
+        head_toks += ["^", "{"] + upper.tokens + ["}"]
+
+    head_box = RenderedBox(img=head_canvas, baseline_y=above, tokens=head_toks)
+    parts = [head_box, integrand]
+    if diff_var is not None:
+        parts.append(_concat_boxes(
+            [_render_symbol_box("d", scale, bank, split, rng), _render_symbol_box(diff_var, scale, bank, split, rng)],
+            scale * 0.75,
+            rng,
+            extra_pad_ops=False,
+        ))
+    return _concat_boxes(parts, scale, rng)
+
+
 def render_ast(node: Any, scale: float, bank: GlyphBank, split: str, rng: np.random.Generator) -> RenderedBox:
     """Recursively render an expression AST node into a pixel image + canonical token list."""
     if isinstance(node, str):
@@ -718,6 +905,13 @@ def render_ast(node: Any, scale: float, bank: GlyphBank, split: str, rng: np.ran
     if kind == "sqrt":
         inner = render_ast(node[1], scale * float(rng.uniform(0.88, 0.96)), bank, split, rng)
         return _render_sqrt(inner, scale, rng)
+    if kind == "int":
+        _, low_n, up_n, body_n, diff_var = node
+        lim_s = scale * float(rng.uniform(0.46, 0.56))
+        low_b = render_ast(low_n, lim_s, bank, split, rng) if low_n is not None else None
+        up_b = render_ast(up_n, lim_s, bank, split, rng) if up_n is not None else None
+        body_b = render_ast(body_n, scale, bank, split, rng)
+        return _render_integral(low_b, up_b, body_b, diff_var, scale, bank, split, rng)
     raise ValueError(f"Unknown AST node kind: {kind!r}")
 
 
@@ -774,7 +968,7 @@ def _ast_rhs_val(rng: np.random.Generator, low: int = 2, high: int = 30, zero_pr
 
 def sample_expression_ast(rng: np.random.Generator) -> tuple[Any, str]:
     """Sample a compositional, balanced 2D math expression AST and its category label."""
-    cat = str(rng.choice(CATEGORIES, p=[0.12, 0.14, 0.16, 0.30, 0.18, 0.10]))
+    cat = str(rng.choice(CATEGORIES, p=[0.10, 0.11, 0.13, 0.22, 0.13, 0.07, 0.24]))
 
     if cat == "arithmetic":
         mode = int(rng.integers(0, 3))
@@ -880,16 +1074,70 @@ def sample_expression_ast(rng: np.random.Generator) -> tuple[Any, str]:
             return ("seq", [_ast_num(rng, 2, 6), ("sqrt", _ast_var(rng, ("x", "a", "z"))), "=", _ast_rhs_val(rng, 4, 18)]), cat
         return ("sqrt", ("seq", [("pow", _ast_num(rng, 2, 5), "2"), "+", ("pow", _ast_num(rng, 2, 6), "2")])), cat
 
-    # combined_2d
-    mode = int(rng.integers(0, 4))
+    if cat == "combined_2d":
+        mode = int(rng.integers(0, 4))
+        if mode == 0:
+            return ("seq", [("frac", ("sqrt", _ast_var(rng, ("x", "a", "z"))), _ast_num(rng, 2, 6)), "=", _ast_rhs_val(rng, 2, 8)]), cat
+        if mode == 1:
+            sq = int(rng.choice([4, 9, 16, 25]))
+            return ("frac", ("sqrt", _ast_num(rng, sq, sq)), _ast_num(rng, 2, 6)), cat
+        if mode == 2:
+            return ("seq", [("sqrt", ("frac", _ast_var(rng, ("a", "x")), _ast_var(rng, ("b", "y", "z")))), "=", "c"]), cat
+        return ("pow", ("paren", ("frac", _ast_var(rng, ("x", "a")), _ast_num(rng, 2, 5))), "2"), cat
+
+    # calculus_trig
+    mode = int(rng.integers(0, 6))
+    v = _ast_var(rng, ("x", "y", "z"))
+    trig = str(rng.choice([r"\sin", r"\cos", r"\tan"]))
     if mode == 0:
-        return ("seq", [("frac", ("sqrt", _ast_var(rng, ("x", "a", "z"))), _ast_num(rng, 2, 6)), "=", _ast_rhs_val(rng, 2, 8)]), cat
+        # Definite trig or polynomial integral: \int_{0}^{\pi} \sin x dx, \int_{0}^{2} (3x^{2}+1) dx
+        upper = r"\pi" if rng.random() < 0.4 else (
+            ("frac", r"\pi", str(int(rng.choice([2, 3, 4])))) if rng.random() < 0.5 else _ast_num(rng, 2, 6)
+        )
+        lower = "0" if rng.random() < 0.75 else "1"
+        if rng.random() < 0.5:
+            body = ("seq", [_ast_num(rng, 2, 5), trig, _ast_num(rng, 2, 4), v]) if rng.random() < 0.5 else ("seq", [trig, v])
+        else:
+            body = ("paren", ("seq", [_ast_num(rng, 2, 6), ("pow", v, "2"), "+", _ast_num(rng, 1, 5)]))
+        diff = v if rng.random() < 0.85 else None
+        return ("int", lower, upper, body, diff), cat
+
     if mode == 1:
-        sq = int(rng.choice([4, 9, 16, 25]))
-        return ("frac", ("sqrt", _ast_num(rng, sq, sq)), _ast_num(rng, 2, 6)), cat
+        # Composite trig + rational integral like user's photo! \int^{\frac{\pi}{4}}(2\cos 2x + \frac{6x}{3x^{2}+1})dx
+        low = "0" if rng.random() < 0.65 else None
+        up = ("frac", r"\pi", str(int(rng.choice([2, 3, 4, 6]))))
+        c1, k1 = _ast_num(rng, 2, 5), _ast_num(rng, 2, 4)
+        c2, c3 = _ast_num(rng, 2, 8), _ast_num(rng, 2, 5)
+        frac_part = ("frac", ("seq", [c2, v]), ("seq", [c3, ("pow", v, "2"), "+", _ast_num(rng, 1, 4)]))
+        body = ("paren", ("seq", [c1, str(rng.choice([r"\cos", r"\sin"])), k1, v, "+", frac_part]))
+        diff = v if rng.random() < 0.70 else None
+        return ("int", low, up, body, diff), cat
+
     if mode == 2:
-        return ("seq", [("sqrt", ("frac", _ast_var(rng, ("a", "x")), _ast_var(rng, ("b", "y", "z")))), "=", "c"]), cat
-    return ("pow", ("paren", ("frac", _ast_var(rng, ("x", "a")), _ast_num(rng, 2, 5))), "2"), cat
+        # Indefinite rational or ln integral: \int \frac{1}{x} dx, \int \ln x dx
+        if rng.random() < 0.6:
+            body = ("frac", _ast_num(rng, 1, 6), ("seq", [_ast_num(rng, 2, 5), ("pow", v, "2"), "+", "1"]))
+        else:
+            body = ("seq", [r"\ln", ("paren", ("seq", [v, "+", _ast_num(rng, 1, 5)]))])
+        return ("int", None, None, body, v), cat
+
+    if mode == 3:
+        # Integral with infinity limit: \int_{1}^{\infty} \frac{1}{x^{2}} dx
+        return ("int", _ast_num(rng, 1, 3), r"\infty", ("frac", "1", ("pow", v, "2")), v), cat
+
+    if mode == 4:
+        # Standalone trig/log expressions & identities
+        sub = int(rng.integers(0, 3))
+        if sub == 0:
+            return ("seq", [("pow", r"\sin", "2"), v, "+", ("pow", r"\cos", "2"), v, "=", "1"]), cat
+        if sub == 1:
+            return ("seq", [r"\ln", ("paren", ("seq", [_ast_num(rng, 2, 6), ("pow", v, "2"), "+", _ast_num(rng, 1, 5)]))]), cat
+        return ("seq", [trig, ("paren", ("frac", r"\pi", str(int(rng.choice([2, 3, 4, 6])))))]), cat
+
+    # mode 5: 2\cos 2x + 1 or \frac{\sin x}{\cos x}
+    if rng.random() < 0.5:
+        return ("frac", ("seq", [r"\sin", v]), ("seq", [r"\cos", v])), cat
+    return ("seq", [_ast_num(rng, 2, 5), trig, _ast_num(rng, 2, 4), v, str(rng.choice(["+", "-"])), _ast_num(rng, 1, 6)]), cat
 
 
 # ---------------------------------------------------------------------------
@@ -1005,8 +1253,8 @@ class Stage2FixedDataset(Dataset):
 
 def build_or_load_val_test(
     bank: GlyphBank | None = None,
-    val_size: int = 1500,
-    test_size: int = 1000,
+    val_size: int = 1600,
+    test_size: int = 1200,
     force_rebuild: bool = False,
     seed: int = 2025,
 ) -> tuple[Stage2FixedDataset, Stage2FixedDataset]:

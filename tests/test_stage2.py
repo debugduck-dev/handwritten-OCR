@@ -16,12 +16,13 @@ from pipeline.latex_solver import are_latex_equivalent, solve_latex
 
 
 def test_vocab_roundtrip() -> None:
-    assert VOCAB_SIZE == 34
+    assert VOCAB_SIZE == 42
     cases = [
         [r"\frac", "{", "x", "+", "3", "}", "{", "2", "}", "=", "5"],
         [r"\sqrt", "{", "x", "^", "{", "2", "}", "+", "y", "^", "{", "2", "}", "}"],
         ["2", r"\pi", "x", "=", "1", "0"],
         [r"\frac", "{", "2", "x", "^", "{", "2", "}", "}", "{", "6", "x", "^", "{", "2", "}", "y", "^", "{", "2", "}", "}", r"\cdot", "7", "z", "=", "0"],
+        [r"\int", "_", "{", "0", "}", "^", "{", r"\pi", "}", r"\sin", "x", "d", "x"],
     ]
     for toks in cases:
         enc = encode_tokens(toks)
@@ -33,7 +34,8 @@ def test_vocab_roundtrip() -> None:
         r"\frac", "{", "2", "x", "^", "{", "2", "}", "}", "{", "6", "x", "^", "{", "2", "}", "y", "^", "{", "2", "}", "}",
         r"\cdot", "7", "z", "=", "0",
     ]
-    print("  [PASS] Stage 2 vocab roundtrip & spacing checks (34 tokens)")
+    assert latex_to_tokens(r"\int_0^\pi \sin x dx") == [r"\int", "_", "{", "0", "}", "^", "{", r"\pi", "}", r"\sin", "x", "d", "x"]
+    print("  [PASS] Stage 3 vocab roundtrip & spacing checks (42 tokens)")
 
 
 def test_latex_solver() -> None:
@@ -51,6 +53,10 @@ def test_latex_solver() -> None:
         ("12x^{2}y-18xy^{2}\n= 6xy(2x - 3y)", "derivation", "Step Verified ✓ (Equal)"),
         (r"4(x-2)=12", "equation", "x = 5"),
         (r"\frac{2x^{2}}{6x^{2}y^{2}}\cdot 7z=0", "equation", "7*z/(3*y^2) = 0"),
+        (r"\int_{0}^{\pi}\sin x dx", "evaluation", "2"),
+        (r"\int (2\cos 2x + \frac{6x}{3x^{2}+1}) dx", "integral", "log(3*x^2 + 1) + sin(2*x) + C"),
+        (r"\int_{0}^{\frac{\pi}{4}}(2\cos 2x+\frac{6x}{3x^{2}+1})dx", "evaluation", "1 + log(1 + 3*pi^2/16)"),
+        (r"\sin^{2}x + \cos^{2}x = 1", "identity", "True (Identity ✓)"),
     ]
     for latex, expected_kind, expected_res in cases:
         res = solve_latex(latex)
@@ -93,6 +99,16 @@ def test_end_to_end_2d_recognition() -> None:
             ("seq", [("frac", ("seq", ["2", ("pow", "x", "2")]), ("seq", ["6", ("pow", "x", "2"), ("pow", "y", "2")])), r"\cdot", "7", "z", "=", "0"]),
             "7*z/(3*y^2) = 0",
         ),
+        (
+            "int_sin_pi",
+            ("int", "0", r"\pi", ("seq", [r"\sin", "x"]), "x"),
+            "2",
+        ),
+        (
+            "int_cos_frac",
+            ("int", None, None, ("paren", ("seq", ["2", r"\cos", "2", "x", "+", ("frac", ("seq", ["6", "x"]), ("seq", ["3", ("pow", "x", "2"), "+", "1"]))])), "x"),
+            "log(3*x^2 + 1) + sin(2*x) + C",
+        ),
     ]
 
     passed = 0
@@ -109,8 +125,8 @@ def test_end_to_end_2d_recognition() -> None:
         passed += int(ok)
         print(f"    - {name:20s}: pred={res['latex']:22s} | ans={res['result_text']:16s} (exp {expected_ans}) [{'OK' if ok else 'FAIL'}]")
 
-    assert passed >= 6, f"Only {passed}/7 end-to-end Stage 2 test expressions passed"
-    print(f"  [PASS] End-to-end 2D Transformer recognition: {passed}/7 unseen test expressions passed")
+    assert passed >= 8, f"Only {passed}/9 end-to-end Stage 3 test expressions passed"
+    print(f"  [PASS] End-to-end 2D Transformer recognition: {passed}/9 unseen test expressions passed")
 
 
 def test_fastapi_stage2_routes() -> None:

@@ -15,7 +15,14 @@ from dataclasses import dataclass
 
 import sympy as sp
 
-SYMBOLS: dict[str, sp.Symbol] = {name: sp.Symbol(name) for name in ("x", "y", "z", "a", "b", "c")}
+SYMBOLS: dict[str, sp.Symbol] = {name: sp.Symbol(name) for name in ("x", "y", "z", "a", "b", "c", "d", "t")}
+_TRIG_LOG_FUNCS: dict[str, object] = {
+    r"\sin": sp.sin,
+    r"\cos": sp.cos,
+    r"\tan": sp.tan,
+    r"\ln": sp.log,
+    r"\log": sp.log,
+}
 
 
 @dataclass
@@ -43,6 +50,8 @@ def _normalize_latex_input(raw: str) -> tuple[str, list[str]]:
         .replace("⋅", r"\cdot ")
         .replace("÷", r"\div ")
         .replace("π", r"\pi ")
+        .replace("∫", r"\int ")
+        .replace("∞", r"\infty ")
         .replace("−", "-")
         .replace("²", "^{2}")
         .replace("³", "^{3}")
@@ -65,7 +74,7 @@ _TOKEN_RE = re.compile(
     r"(\d+(?:\.\d+)?)"               # 1: number
     r"|(\\[a-zA-Z]+)"                 # 2: LaTeX command (\frac, \sqrt, \pi, \times, \div)
     r"|([a-zA-Z])"                    # 3: single-letter variable
-    r"|([+\-*/^=(){},])"              # 4: operator / delimiter
+    r"|([+\-*/^_=(){},])"             # 4: operator / delimiter / subscript
     r")"
 )
 
@@ -97,9 +106,14 @@ class _LatexParser:
     def __init__(self, tokens: list[tuple[str, str]]):
         self.tokens = tokens
         self.pos = 0
+        self.notes: list[str] = []
+        self.has_indefinite_integral = False
+        self.has_integral = False
+        self._integral_depth = 0
 
-    def peek(self) -> tuple[str, str] | None:
-        return self.tokens[self.pos] if self.pos < len(self.tokens) else None
+    def peek(self, offset: int = 0) -> tuple[str, str] | None:
+        idx = self.pos + offset
+        return self.tokens[idx] if idx < len(self.tokens) else None
 
     def consume(self) -> tuple[str, str]:
         tok = self.tokens[self.pos]
@@ -120,14 +134,25 @@ class _LatexParser:
             left = left + right if op == "+" else left - right
         return left
 
+    def _is_differential_dx(self) -> bool:
+        """Detect trailing `d x` / `d y` / `d z` / `d t` inside an integral."""
+        if self._integral_depth <= 0:
+            return False
+        t0 = self.peek(0)
+        t1 = self.peek(1)
+        if t0 != ("VAR", "d") or t1 is None or t1[0] != "VAR":
+            return False
+        t2 = self.peek(2)
+        return t2 is None or (t2[0] == "OP" and t2[1] in (")", "}", "+", "-"))
+
     def _can_start_implicit_factor(self, prev_was_num: bool) -> bool:
         tok = self.peek()
-        if tok is None:
+        if tok is None or self._is_differential_dx():
             return False
         kind, val = tok
         if kind == "VAR":
             return True
-        if kind == "CMD" and val in (r"\pi", r"\sqrt", r"\frac"):
+        if kind == "CMD" and (val in (r"\pi", r"\sqrt", r"\frac", r"\int", r"\infty") or val in _TRIG_LOG_FUNCS):
             return True
         if kind == "OP" and val == "(":
             return True
@@ -188,6 +213,60 @@ class _LatexParser:
         self.expect_op("}")
         return expr
 
+    def _parse_script_arg(self) -> sp.Expr:
+        if self.peek() == ("OP", "{"):
+            return self._parse_group()
+        val, _ = self.parse_primary()
+        return val
+
+    def _parse_trig_arg(self) -> sp.Expr:
+        if self.peek() == ("OP", "("):
+            self.consume()
+            inner = self.parse_expr()
+            self.expect_op(")")
+            return inner
+        return self.parse_term()
+
+    def _parse_integral(self) -> sp.Expr:
+        lower: sp.Expr | None = None
+        upper: sp.Expr | None = None
+        for _ in range(2):
+            nxt = self.peek()
+            if nxt == ("OP", "_") and lower is None:
+                self.consume()
+                lower = self._parse_script_arg()
+            elif nxt == ("OP", "^") and upper is None:
+                self.consume()
+                upper = self._parse_script_arg()
+            else:
+                break
+
+        self._integral_depth += 1
+        try:
+            integrand = self.parse_expr()
+        finally:
+            self._integral_depth -= 1
+
+        diff_sym: sp.Symbol | None = None
+        t0, t1 = self.peek(0), self.peek(1)
+        if t0 == ("VAR", "d") and t1 is not None and t1[0] == "VAR":
+            self.consume()
+            var_name = self.consume()[1]
+            if var_name not in SYMBOLS:
+                SYMBOLS[var_name] = sp.Symbol(var_name)
+            diff_sym = SYMBOLS[var_name]
+        else:
+            free = sorted(integrand.free_symbols, key=lambda s: s.name)
+            diff_sym = free[0] if len(free) == 1 else SYMBOLS["x"]
+
+        self.has_integral = True
+        if lower is not None and upper is not None:
+            return sp.integrate(integrand, (diff_sym, lower, upper))
+        if upper is not None and lower is None:
+            self.notes.append("Missing lower limit; computed antiderivative (+ C). Add _{0} for definite integral.")
+        self.has_indefinite_integral = True
+        return sp.integrate(integrand, diff_sym)
+
     def parse_primary(self) -> tuple[sp.Expr, bool]:
         tok = self.peek()
         if tok is None:
@@ -210,6 +289,8 @@ class _LatexParser:
             self.consume()
             if val == r"\pi":
                 return sp.pi, False
+            if val == r"\infty":
+                return sp.oo, False
             if val == r"\frac":
                 num = self._parse_group()
                 den = self._parse_group()
@@ -219,6 +300,18 @@ class _LatexParser:
             if val == r"\sqrt":
                 inner = self._parse_group()
                 return sp.sqrt(inner), False
+            if val in _TRIG_LOG_FUNCS:
+                exp: sp.Expr | None = None
+                if self.peek() == ("OP", "^"):
+                    self.consume()
+                    exp = self._parse_script_arg()
+                arg = self._parse_trig_arg()
+                res = _TRIG_LOG_FUNCS[val](arg)
+                if exp is not None:
+                    res = sp.Pow(res, exp)
+                return res, False
+            if val == r"\int":
+                return self._parse_integral(), False
             raise ValueError(f"Unsupported LaTeX command {val!r}.")
 
         if kind == "OP" and val == "(":
@@ -233,24 +326,7 @@ class _LatexParser:
         raise ValueError(f"Unexpected token {val!r}.")
 
 
-def latex_to_sympy(latex: str) -> tuple[sp.Expr | None, sp.Expr | None, list[str]]:
-    """Parse canonical Stage 2 LaTeX into (lhs, rhs_or_None, notes)."""
-    norm, notes = _normalize_latex_input(latex)
-    if not norm:
-        return None, None, notes
-
-    if "=" in norm:
-        parts = [p.strip() for p in norm.split("=")]
-        if len(parts) != 2 or not parts[0] or not parts[1]:
-            raise ValueError("Equations must have one expression on each side of '='.")
-        lhs = _parse_single_side(parts[0])
-        rhs = _parse_single_side(parts[1])
-        return lhs, rhs, notes
-
-    return _parse_single_side(norm), None, notes
-
-
-def _parse_single_side(side: str) -> sp.Expr:
+def _parse_single_side(side: str) -> tuple[sp.Expr, list[str], bool, bool]:
     tokens = _tokenize_latex(side)
     if not tokens:
         raise ValueError("Empty expression side.")
@@ -258,7 +334,31 @@ def _parse_single_side(side: str) -> sp.Expr:
     expr = parser.parse_expr()
     if parser.peek() is not None:
         raise ValueError(f"Unexpected trailing token {parser.peek()!r}.")
-    return expr
+    return expr, parser.notes, parser.has_integral, parser.has_indefinite_integral
+
+
+def latex_to_sympy_full(latex: str) -> tuple[sp.Expr | None, sp.Expr | None, list[str], bool, bool]:
+    """Parse LaTeX and also return integral metadata."""
+    norm, notes = _normalize_latex_input(latex)
+    if not norm:
+        return None, None, notes, False, False
+
+    if "=" in norm:
+        parts = [p.strip() for p in norm.split("=")]
+        if len(parts) != 2 or not parts[0] or not parts[1]:
+            raise ValueError("Equations must have one expression on each side of '='.")
+        lhs, n1, hi1, hid1 = _parse_single_side(parts[0])
+        rhs, n2, hi2, hid2 = _parse_single_side(parts[1])
+        return lhs, rhs, notes + n1 + n2, (hi1 or hi2), (hid1 or hid2)
+
+    lhs, n1, hi1, hid1 = _parse_single_side(norm)
+    return lhs, None, notes + n1, hi1, hid1
+
+
+def latex_to_sympy(latex: str) -> tuple[sp.Expr | None, sp.Expr | None, list[str]]:
+    """Parse canonical Stage 2/3 LaTeX into (lhs, rhs_or_None, notes)."""
+    lhs, rhs, notes, _, _ = latex_to_sympy_full(latex)
+    return lhs, rhs, notes
 
 
 def _format_sympy_val(val: sp.Expr) -> tuple[str, str, str | None]:
@@ -268,7 +368,10 @@ def _format_sympy_val(val: sp.Expr) -> tuple[str, str, str | None]:
     text = re.sub(r"(\d)\s*\*", r"\1*", str(simplified).replace("**", "^"))
     latex_str = sp.latex(simplified)
     decimal = None
-    if simplified.is_number and (isinstance(simplified, sp.Rational) and not simplified.is_Integer or simplified.has(sp.pi, sp.sqrt, sp.Pow)):
+    if simplified.is_number and (
+        (isinstance(simplified, sp.Rational) and not simplified.is_Integer)
+        or simplified.has(sp.pi, sp.sqrt, sp.Pow, sp.sin, sp.cos, sp.tan, sp.log)
+    ):
         try:
             num_f = complex(simplified.evalf(8))
             if abs(num_f.imag) < 1e-9:
@@ -320,7 +423,7 @@ def solve_latex(raw_latex: str) -> LatexSolveResult:
             pass
 
     try:
-        lhs, rhs, notes = latex_to_sympy(stripped)
+        lhs, rhs, notes, has_integral, has_indefinite = latex_to_sympy_full(stripped)
         if lhs is None:
             return LatexSolveResult(latex="", sympy_expression="", kind="empty", result_text="—")
 
@@ -380,7 +483,7 @@ def solve_latex(raw_latex: str) -> LatexSolveResult:
                 notes=notes + ["Multi-variable equation parsed cleanly."],
             )
 
-        # 2. Pure numeric evaluation
+        # 2. Pure numeric evaluation (including definite integrals)
         if not lhs.free_symbols:
             text, res_ltx, dec = _format_sympy_val(lhs)
             return LatexSolveResult(
@@ -390,6 +493,18 @@ def solve_latex(raw_latex: str) -> LatexSolveResult:
                 result_text=text,
                 result_latex=res_ltx,
                 decimal_value=dec,
+                notes=notes,
+            )
+
+        # 3. Indefinite integral antiderivative
+        if has_indefinite:
+            simp = sp.simplify(lhs)
+            return LatexSolveResult(
+                latex=stripped,
+                sympy_expression=str(lhs),
+                kind="integral",
+                result_text=f"{str(simp).replace('**', '^')} + C",
+                result_latex=f"{sp.latex(simp)} + C",
                 notes=notes,
             )
 
@@ -459,10 +574,14 @@ if __name__ == "__main__":
         (r"\sqrt{3^{2}+4^{2}}", "5"),
         (r"12x^{2}y-18xy^{2}", "6xy(2x - 3y)"),
         (r"2\pi x=10", "x = 5/pi"),
+        (r"\int_{0}^{\pi}\sin x dx", "2"),
+        (r"\int (2\cos 2x + \frac{6x}{3x^{2}+1}) dx", "sin(2*x) + log(3*x^2 + 1) + C"),
+        (r"\int_{0}^{\frac{\pi}{4}} (2\cos 2x + \frac{6x}{3x^{2}+1}) dx", "1 + log(3*pi^2/16 + 1)"),
+        (r"\sin^{2}x + \cos^{2}x = 1", "True (Identity ✓)"),
     ]
     for ltx, expected in cases:
         res = solve_latex(ltx)
-        print(f"{ltx:28s} -> {res.result_text:18s} | latex={res.result_latex}")
+        print(f"{ltx:48s} -> {res.result_text:28s} | dec={res.decimal_value}")
     assert are_latex_equivalent(r"\frac{x+3}{2}=5", r"\frac{3+x}{2}=5")
     assert are_latex_equivalent(r"2x+5=13", r"2x=8")
     assert not are_latex_equivalent(r"\frac{x+3}{2}=5", r"\frac{x+2}{2}=5")

@@ -90,7 +90,7 @@ def evaluate_val(
         end = min(limit, start + 64)
         batch_imgs = torch.stack([val_ds[i][0] for i in range(start, end)], dim=0).to(device)
         with torch.amp.autocast(device.type, dtype=torch.bfloat16, enabled=use_bf16):
-            pred_seqs = model.decode_greedy_batch(batch_imgs, max_len=48)
+            pred_seqs = model.decode_greedy_batch(batch_imgs, max_len=64)
         for offset, pred_ids in enumerate(pred_seqs):
             gt_ids = [
                 int(x)
@@ -208,7 +208,7 @@ def evaluate_test_beam(
         img_t, gt_t = test_ds[i]
         img_t = img_t.unsqueeze(0).to(device)
         with torch.amp.autocast(device.type, dtype=torch.bfloat16, enabled=use_bf16):
-            pred_ids, _, _ = model.decode_beam(img_t, beam_width=beam_width, max_len=48)
+            pred_ids, _, _ = model.decode_beam(img_t, beam_width=beam_width, max_len=64)
 
         gt_ids = [int(x) for x in gt_t.tolist() if int(x) not in (PAD_ID, BOS_ID, EOS_ID)]
         pred_latex = tokens_to_latex(decode_ids(pred_ids))
@@ -291,8 +291,27 @@ def train_stage2(
     model = Math2DTransformer(grid_width=grid_width).to(device)
     if resume_path:
         ckpt_in = torch.load(resume_path, map_location=device, weights_only=True)
-        model.load_state_dict(ckpt_in["model_state_dict"], strict=True)
-        print(f"[stage2 train] Warm-started from {resume_path} -> 12x{grid_width} grid ({12 * grid_width} tokens)", flush=True)
+        src_sd = ckpt_in["model_state_dict"]
+        dst_sd = model.state_dict()
+        old_v = int(src_sd["tok_emb.weight"].shape[0])
+        if old_v == model.vocab_size:
+            model.load_state_dict(src_sd, strict=True)
+            print(f"[stage2 train] Warm-started from {resume_path} -> 12x{grid_width} grid ({12 * grid_width} tokens)", flush=True)
+        else:
+            # Transfer all encoder/decoder weights + first old_v embedding/head rows for vocab expansion
+            for key, val in src_sd.items():
+                if key in dst_sd and dst_sd[key].shape == val.shape:
+                    dst_sd[key].copy_(val)
+                elif key in ("tok_emb.weight", "lm_head.weight") and val.shape[0] <= dst_sd[key].shape[0]:
+                    dst_sd[key][: val.shape[0]].copy_(val)
+                elif key == "lm_head.bias" and val.shape[0] <= dst_sd[key].shape[0]:
+                    dst_sd[key][: val.shape[0]].copy_(val)
+            model.load_state_dict(dst_sd, strict=True)
+            print(
+                f"[stage2 train] Warm-started with vocab expansion ({old_v} -> {model.vocab_size} tokens) "
+                f"from {resume_path} -> 12x{grid_width} grid",
+                flush=True,
+            )
     print(f"[stage2 train] Math2DTransformer params: {model.count_parameters():,}")
 
     criterion = nn.CrossEntropyLoss(ignore_index=PAD_ID, label_smoothing=0.05)

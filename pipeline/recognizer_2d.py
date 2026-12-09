@@ -173,7 +173,7 @@ class MathRecognizer2D:
         tensor = image_2d_to_tensor(norm_2d).unsqueeze(0).to(self.device)
         with torch.no_grad():
             token_ids, token_confs, step_top_k = self.model.decode_beam(
-                tensor, beam_width=beam_width, max_len=48
+                tensor, beam_width=beam_width, max_len=64
             )
         tokens = decode_ids(token_ids)
         latex = tokens_to_latex(tokens)
