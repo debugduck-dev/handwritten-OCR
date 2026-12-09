@@ -20,8 +20,11 @@ from ml.dataset import DATA_DIR, USER_SAMPLES_DIR
 from ml.finetune import finetune_on_user_samples
 from ml.preprocess import IMG_SIZE, normalize_symbol_crop
 from ml.train import CHECKPOINT_DIR, METRICS_PATH
+from ml_stage2.finetune_2d import USER_STAGE2_DIR, finetune_stage2_on_user_samples, load_user_stage2_samples
+from ml_stage2.preprocess_2d import IMG_H, IMG_W, normalize_2d_expression
 from ml_stage2.synth_2d import STAGE2_GRID_PATH
 from ml_stage2.train import STAGE2_CURVES_PATH, STAGE2_METRICS_PATH, STAGE2_PREDICTIONS_PATH
+from ml_stage2.vocab import encode_tokens, latex_to_tokens, tokens_to_latex
 from pipeline.latex_solver import solve_latex
 from pipeline.recognizer import MathRecognizer
 from pipeline.recognizer_2d import MathRecognizer2D
@@ -65,6 +68,11 @@ class FeedbackRequest(BaseModel):
     samples: list[FeedbackSample]
 
 
+class Stage2FeedbackRequest(BaseModel):
+    normalized_2d_b64: str
+    latex: str
+
+
 def _count_user_samples() -> dict[str, int]:
     counts: dict[str, int] = {}
     if not USER_SAMPLES_DIR.exists():
@@ -84,10 +92,13 @@ def _build_stage2_payload() -> dict:
     metrics = {}
     if STAGE2_METRICS_PATH.exists():
         metrics = json.loads(STAGE2_METRICS_PATH.read_text(encoding="utf-8"))
+    s2_samples = load_user_stage2_samples()
     return {
         "loaded": recognizer_2d.loaded,
         "device": str(recognizer_2d.device),
         "metrics": metrics,
+        "user_stage2_total": len(s2_samples),
+        "finetuned_runs": int(metrics.get("finetuned_runs", 0)),
         "artifacts": {
             k: ALLOWED_ARTIFACTS[k].exists()
             for k in ("stage2_curves.png", "stage2_predictions.png", "stage2_sample_grid.png")
@@ -292,6 +303,58 @@ def trigger_finetune() -> dict:
     try:
         stats = finetune_on_user_samples(epochs=5, lr=3e-4)
         recognizer.reload()
+        return {"ok": True, "stats": stats}
+    except (FileNotFoundError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        _train_lock.release()
+
+
+@app.post("/api/stage2-feedback")
+def save_stage2_feedback(req: Stage2FeedbackRequest) -> dict:
+    """Save a normalized 96x384 2D expression + ground-truth LaTeX for Stage 2 fine-tuning."""
+    try:
+        tokens = latex_to_tokens(req.latex)
+        enc_ids = encode_tokens(tokens)
+        canonical = tokens_to_latex(tokens)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    raw_b64 = req.normalized_2d_b64.split(",", 1)[-1]
+    try:
+        img_bytes = base64.b64decode(raw_b64)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Invalid base64 image payload.") from exc
+
+    arr = np.frombuffer(img_bytes, dtype=np.uint8)
+    img = cv2.imdecode(arr, cv2.IMREAD_GRAYSCALE)
+    if img is None:
+        raise HTTPException(status_code=400, detail="Could not decode 2D expression image.")
+    if img.shape != (IMG_H, IMG_W):
+        img = normalize_2d_expression(img)
+
+    USER_STAGE2_DIR.mkdir(parents=True, exist_ok=True)
+    ts = int(time.time() * 1000)
+    png_path = USER_STAGE2_DIR / f"u2d_{ts}.png"
+    json_path = USER_STAGE2_DIR / f"u2d_{ts}.json"
+    cv2.imwrite(str(png_path), img)
+    json_path.write_text(
+        json.dumps({"latex": canonical, "tokens": tokens, "token_ids": enc_ids}, indent=2),
+        encoding="utf-8",
+    )
+    total = len(load_user_stage2_samples())
+    return {"saved": 1, "canonical_latex": canonical, "user_stage2_total": total}
+
+
+@app.post("/api/stage2-finetune")
+def trigger_stage2_finetune() -> dict:
+    """Fine-tune Math2DTransformer on saved user 2D samples with replay and hot-reload weights."""
+    if not _train_lock.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="Fine-tuning is already in progress.")
+
+    try:
+        stats = finetune_stage2_on_user_samples(epochs=5, lr=1.5e-4)
+        recognizer_2d.reload()
         return {"ok": True, "stats": stats}
     except (FileNotFoundError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

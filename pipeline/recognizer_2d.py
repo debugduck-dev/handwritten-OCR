@@ -152,6 +152,7 @@ class MathRecognizer2D:
             nhead=int(ckpt.get("nhead", 8)),
             num_decoder_layers=int(ckpt.get("num_decoder_layers", 3)),
             dim_feedforward=int(ckpt.get("dim_feedforward", 768)),
+            grid_width=int(ckpt.get("grid_width", 24)),
         ).to(self.device)
         model.load_state_dict(ckpt["model_state_dict"])
         model.eval()

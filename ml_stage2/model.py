@@ -103,10 +103,13 @@ class PositionalEncoding1D(nn.Module):
 
 
 class ResNetSE2DEncoder(nn.Module):
-    """ResNet-SE CNN encoder: (B, 1, 96, 384) -> (B, 288, 256) with 2D positional encoding."""
+    """ResNet-SE CNN encoder: (B, 1, 96, 384) -> (B, 12*grid_width, 256) with 2D positional encoding."""
 
-    def __init__(self, d_model: int = 256):
+    def __init__(self, d_model: int = 256, grid_width: int = 48):
         super().__init__()
+        if grid_width not in (24, 48):
+            raise ValueError(f"Unsupported grid_width={grid_width}; expected 24 or 48.")
+        self.grid_width = grid_width
         self.stem = nn.Sequential(
             nn.Conv2d(1, 32, kernel_size=3, stride=2, padding=1, bias=False),
             nn.BatchNorm2d(32),
@@ -115,8 +118,8 @@ class ResNetSE2DEncoder(nn.Module):
         self.stage1 = ConvResidualBlock(32, 64, dropout2d=0.05)          # -> 24x96
         self.stage2 = ConvResidualBlock(64, 128, dropout2d=0.10)         # -> 12x48
         self.stage3 = ResidualStageNoPool(128, d_model, dropout2d=0.10)  # -> 12x48
-        self.pool_w = nn.MaxPool2d(kernel_size=(1, 2), stride=(1, 2))    # -> 12x24
-        self.pos2d = PositionalEncoding2D(d_model=d_model, height=12, width=24)
+        self.pool_w = nn.MaxPool2d(kernel_size=(1, 2), stride=(1, 2)) if grid_width == 24 else nn.Identity()
+        self.pos2d = PositionalEncoding2D(d_model=d_model, height=12, width=grid_width)
         self.norm = nn.LayerNorm(d_model)
         self.drop = nn.Dropout(0.10)
 
@@ -143,11 +146,13 @@ class Math2DTransformer(nn.Module):
         num_decoder_layers: int = 3,
         dim_feedforward: int = 768,
         dropout: float = 0.10,
+        grid_width: int = 48,
     ):
         super().__init__()
         self.d_model = d_model
         self.vocab_size = vocab_size
-        self.encoder = ResNetSE2DEncoder(d_model=d_model)
+        self.grid_width = grid_width
+        self.encoder = ResNetSE2DEncoder(d_model=d_model, grid_width=grid_width)
 
         self.tok_emb = nn.Embedding(vocab_size, d_model, padding_idx=PAD_ID)
         self.pos1d = PositionalEncoding1D(d_model=d_model, max_len=MAX_SEQ_LEN)

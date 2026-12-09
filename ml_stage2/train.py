@@ -260,6 +260,8 @@ def train_stage2(
     num_workers: int = 0,
     val_expr_limit: int = 256,
     beam_width: int = 4,
+    grid_width: int = 48,
+    resume_path: str | None = None,
     seed: int = 42,
 ) -> dict:
     torch.manual_seed(seed)
@@ -286,7 +288,11 @@ def train_stage2(
     train_loader = DataLoader(train_ds, shuffle=True, **dl_kwargs)
     val_loader = DataLoader(val_ds, batch_size=batch_size, shuffle=False, pin_memory=(device.type == "cuda"))
 
-    model = Math2DTransformer().to(device)
+    model = Math2DTransformer(grid_width=grid_width).to(device)
+    if resume_path:
+        ckpt_in = torch.load(resume_path, map_location=device, weights_only=True)
+        model.load_state_dict(ckpt_in["model_state_dict"], strict=True)
+        print(f"[stage2 train] Warm-started from {resume_path} -> 12x{grid_width} grid ({12 * grid_width} tokens)", flush=True)
     print(f"[stage2 train] Math2DTransformer params: {model.count_parameters():,}")
 
     criterion = nn.CrossEntropyLoss(ignore_index=PAD_ID, label_smoothing=0.05)
@@ -372,6 +378,7 @@ def train_stage2(
                     "nhead": 8,
                     "num_decoder_layers": 3,
                     "dim_feedforward": 768,
+                    "grid_width": grid_width,
                     "best_val_expr_rate": val_expr_rate,
                     "best_val_tok_acc": val_tok_acc,
                 },
@@ -399,12 +406,13 @@ def train_stage2(
     save_stage2_predictions_grid(test_records, test_ds)
 
     metrics = {
-        "architecture": "ResNet-SE (12×24 Grid) + 2D Sinusoidal PE + 3-Layer Transformer Decoder",
+        "architecture": f"ResNet-SE (12×{grid_width} Grid) + 2D Sinusoidal PE + 3-Layer Transformer Decoder",
         "parameters": model.count_parameters(),
         "device": device_name,
         "vocab_size": VOCAB_SIZE,
         "input_shape": [1, 96, 384],
-        "visual_tokens": 288,
+        "grid_width": grid_width,
+        "visual_tokens": 12 * grid_width,
         "epoch_samples": epoch_size,
         "val_samples": len(val_ds),
         "test_samples": len(test_ds),
@@ -438,6 +446,8 @@ if __name__ == "__main__":
     parser.add_argument("--workers", type=int, default=0)
     parser.add_argument("--val-expr-limit", type=int, default=256)
     parser.add_argument("--beam-width", type=int, default=4)
+    parser.add_argument("--grid-width", type=int, default=48, choices=[24, 48])
+    parser.add_argument("--resume", type=str, default=None)
     args = parser.parse_args()
 
     train_stage2(
@@ -448,4 +458,6 @@ if __name__ == "__main__":
         num_workers=args.workers,
         val_expr_limit=args.val_expr_limit,
         beam_width=args.beam_width,
+        grid_width=args.grid_width,
+        resume_path=args.resume,
     )

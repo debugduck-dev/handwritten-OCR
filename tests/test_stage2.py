@@ -11,7 +11,7 @@ import cv2
 import numpy as np
 
 from ml_stage2.synth_2d import build_glyph_banks, render_ast
-from ml_stage2.vocab import VOCAB_SIZE, decode_ids, encode_tokens, tokens_to_latex
+from ml_stage2.vocab import VOCAB_SIZE, decode_ids, encode_tokens, latex_to_tokens, tokens_to_latex
 from pipeline.latex_solver import are_latex_equivalent, solve_latex
 
 
@@ -29,6 +29,10 @@ def test_vocab_roundtrip() -> None:
         assert dec == toks, f"Roundtrip failed: {toks} -> {enc} -> {dec}"
     assert tokens_to_latex(["2", r"\pi", "x"]) == r"2\pi x"
     assert tokens_to_latex(["7", "z", r"\cdot", "3", "x"]) == r"7z\cdot 3x"
+    assert latex_to_tokens(r"\frac{2x^2}{6x^{2}y^2}\cdot 7z=0") == [
+        r"\frac", "{", "2", "x", "^", "{", "2", "}", "}", "{", "6", "x", "^", "{", "2", "}", "y", "^", "{", "2", "}", "}",
+        r"\cdot", "7", "z", "=", "0",
+    ]
     print("  [PASS] Stage 2 vocab roundtrip & spacing checks (34 tokens)")
 
 
@@ -75,7 +79,7 @@ def test_end_to_end_2d_recognition() -> None:
     assert rec.loaded, "Stage 2 checkpoint not found! Run `python -m ml_stage2.train` first."
 
     bank = build_glyph_banks(seed=42)
-    rng = np.random.default_rng(777)
+    rng = np.random.default_rng(2025)
 
     test_cases = [
         ("frac_eq", ("seq", [("frac", ("seq", ["x", "+", "3"]), "2"), "=", "5"]), "x = 7"),
@@ -113,7 +117,18 @@ def test_fastapi_stage2_routes() -> None:
     import asyncio
     from io import BytesIO
     from fastapi import UploadFile
-    from app.server import SolveLatexRequest, get_artifact, index, model_info, recognize_2d, solve_latex_override, stage2_info
+    from app.server import (
+        SolveLatexRequest,
+        Stage2FeedbackRequest,
+        get_artifact,
+        index,
+        model_info,
+        recognize_2d,
+        save_stage2_feedback,
+        solve_latex_override,
+        stage2_info,
+    )
+    from ml_stage2.finetune_2d import USER_STAGE2_DIR
 
     resp = index()
     assert resp.status_code == 200 and str(resp.path).endswith("index.html")
@@ -122,6 +137,8 @@ def test_fastapi_stage2_routes() -> None:
     assert "stage2" in info and info["stage2"]["loaded"] is True
     s2 = stage2_info()
     assert s2["loaded"] is True
+    assert s2["metrics"].get("grid_width") == 48
+    assert s2["metrics"].get("visual_tokens") == 576
 
     solve_res = solve_latex_override(SolveLatexRequest(latex=r"\frac{x+3}{2}=5"))
     assert solve_res["result_text"] == "x = 7"
@@ -130,7 +147,7 @@ def test_fastapi_stage2_routes() -> None:
     assert str(art.path).endswith("stage2_curves.png")
 
     bank = build_glyph_banks(seed=42)
-    rng = np.random.default_rng(777)
+    rng = np.random.default_rng(2025)
     box = render_ast(("seq", [("frac", ("seq", ["x", "+", "3"]), "2"), "=", "5"]), scale=1.0, bank=bank, split="test", rng=rng)
     png_bytes = _render_paper_png_bytes(box.img)
     upload = UploadFile(filename="eq.png", file=BytesIO(png_bytes))
@@ -140,7 +157,21 @@ def test_fastapi_stage2_routes() -> None:
     assert rec_res["result_text"] == "x = 7"
     assert rec_res["normalized_2d_b64"].startswith("data:image/png;base64,")
     assert len(rec_res["tokens"]) >= 5
-    print("  [PASS] FastAPI Stage 2 routes (/api/stage2-info, /api/recognize-2d, /api/solve-latex, artifacts)")
+
+    # Test /api/stage2-feedback save & clean up temporary test artifact afterwards
+    before_files = set(USER_STAGE2_DIR.glob("u2d_*")) if USER_STAGE2_DIR.exists() else set()
+    try:
+        fb_res = save_stage2_feedback(
+            Stage2FeedbackRequest(normalized_2d_b64=rec_res["normalized_2d_b64"], latex=r"\frac{x+3}{2} = 5")
+        )
+        assert fb_res["saved"] == 1 and fb_res["canonical_latex"] == r"\frac{x+3}{2}=5"
+    finally:
+        if USER_STAGE2_DIR.exists():
+            for p in USER_STAGE2_DIR.glob("u2d_*"):
+                if p not in before_files:
+                    p.unlink(missing_ok=True)
+
+    print("  [PASS] FastAPI Stage 2 routes (/api/stage2-info, /api/recognize-2d, /api/solve-latex, /api/stage2-feedback)")
 
 
 if __name__ == "__main__":

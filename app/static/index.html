@@ -9,7 +9,7 @@
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
-  <link rel="stylesheet" href="/static/styles.css?v=3" />
+  <link rel="stylesheet" href="/static/styles.css?v=4" />
 </head>
 <body>
   <header class="topbar">
@@ -136,9 +136,17 @@
         <div class="section-head">
           <div>
             <h2>Inside the 2D Transformer — Vision Input &amp; Beam Tokens</h2>
-            <p class="section-desc">
-              Whole expression normalized to <span class="mono">96×384</span> → ResNet-SE (<span class="mono">12×24 = 288</span> visual tokens + 2D PE) → 3-layer Transformer Decoder emitting LaTeX autoregressively.
+            <p class="section-desc" id="s2-arch-desc">
+              Whole expression normalized to <span class="mono">96×384</span> → ResNet-SE (<span class="mono">12×48 = 576</span> visual tokens + 2D PE) → 3-layer Transformer Decoder emitting LaTeX autoregressively. Fix the LaTeX above, then save &amp; fine-tune on your handwriting.
             </p>
+          </div>
+          <div class="feedback-actions">
+            <button id="btn-s2-save-feedback" class="btn btn-subtle" disabled>
+              Save to My 2D Handwriting
+            </button>
+            <button id="btn-s2-finetune" class="btn btn-accent" disabled>
+              Fine-tune Stage 2 (<span id="s2-saved-count-btn" class="mono">0</span>)
+            </button>
           </div>
         </div>
 
@@ -201,7 +209,12 @@
       <div class="lab-stage-section" id="stage2-lab-block">
         <div class="lab-stage-title">
           <h2>Stage 2 — 2D Vision-to-LaTeX Encoder-Decoder</h2>
-          <span class="mono lab-badge" id="s2-status-pill">Checking…</span>
+          <div class="lab-stage-actions">
+            <span class="mono lab-badge" id="s2-status-pill">Checking…</span>
+            <button id="btn-s2-finetune-lab" class="btn btn-accent btn-sm" disabled>
+              Fine-tune Stage 2 (<span id="s2-saved-count-lab" class="mono">0</span>)
+            </button>
+          </div>
         </div>
 
         <div class="stats-table-wrap">
@@ -211,11 +224,15 @@
             <div class="spec-item"><dt>Held-Out Exact ExpRate</dt><dd id="s2-spec-expr" class="mono">—</dd></div>
             <div class="spec-item"><dt>SymPy Symbolic Acc</dt><dd id="s2-spec-sym" class="mono">—</dd></div>
             <div class="spec-item"><dt>Test Token Accuracy</dt><dd id="s2-spec-tok" class="mono">—</dd></div>
-            <div class="spec-item"><dt>Input &amp; Visual Tokens</dt><dd id="s2-spec-input" class="mono">1×96×384 → 288 tokens</dd></div>
+            <div class="spec-item"><dt>Input &amp; Visual Tokens</dt><dd id="s2-spec-input" class="mono">1×96×384 → 576 tokens</dd></div>
             <div class="spec-item"><dt>Decoding Strategy</dt><dd id="s2-spec-beam" class="mono">Beam Width = 4</dd></div>
             <div class="spec-item"><dt>Training Device</dt><dd id="s2-spec-device" class="mono">—</dd></div>
+            <div class="spec-item"><dt>Saved 2D User Samples</dt><dd id="s2-spec-user-samples" class="mono">0</dd></div>
+            <div class="spec-item"><dt>Stage 2 Fine-tune Runs</dt><dd id="s2-spec-finetunes" class="mono">0</dd></div>
           </dl>
         </div>
+
+        <div id="s2-finetune-report" class="notice-strip" hidden></div>
 
         <div class="lab-block">
           <h3>Per-Category Held-Out Accuracy (Exact ExpRate vs SymPy Symbolic)</h3>
@@ -310,6 +327,6 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-  <script src="/static/app.js?v=2"></script>
+  <script src="/static/app.js?v=4"></script>
 </body>
 </html>

@@ -15,6 +15,7 @@ const state = {
   lastResult: null,      // Latest /api/recognize or /api/recognize-2d payload
   editedTokens: [],      // Stage 1.8: Array of { class_name, line_index, is_superscript }
   savedCount: 0,
+  s2SavedCount: 0,
   busy: false,
 };
 
@@ -65,6 +66,9 @@ const stage2PreviewImg = document.getElementById("stage2-preview-img");
 const stage2PreviewEmpty = document.getElementById("stage2-preview-empty");
 const stage2SeqMeta = document.getElementById("stage2-seq-meta");
 const stage2TokenStrip = document.getElementById("stage2-token-strip");
+const btnS2SaveFeedback = document.getElementById("btn-s2-save-feedback");
+const btnS2Finetune = document.getElementById("btn-s2-finetune");
+const btnS2FinetuneLab = document.getElementById("btn-s2-finetune-lab");
 
 const inspectorSection = document.getElementById("inspector-section");
 const symbolGrid = document.getElementById("symbol-grid");
@@ -474,6 +478,7 @@ function resetResultUI() {
   latexEditBar.hidden = true;
   latexEditInput.value = "";
   btnSaveFeedback.disabled = true;
+  btnS2SaveFeedback.disabled = true;
 
   stage2PreviewImg.hidden = true;
   stage2PreviewImg.src = "";
@@ -548,9 +553,11 @@ function renderStage2Inspector(data) {
     stage2PreviewImg.src = data.normalized_2d_b64;
     stage2PreviewImg.hidden = false;
     stage2PreviewEmpty.hidden = true;
+    btnS2SaveFeedback.disabled = false;
   } else {
     stage2PreviewImg.hidden = true;
     stage2PreviewEmpty.hidden = false;
+    btnS2SaveFeedback.disabled = true;
   }
 
   const tokens = data.tokens || [];
@@ -885,6 +892,80 @@ function updateSavedCount(total) {
   btnFinetuneLab.disabled = total === 0 || state.busy;
 }
 
+function updateS2SavedCount(total) {
+  state.s2SavedCount = total;
+  document.getElementById("s2-saved-count-btn").textContent = String(total);
+  document.getElementById("s2-saved-count-lab").textContent = String(total);
+  document.getElementById("s2-spec-user-samples").textContent = String(total);
+  btnS2Finetune.disabled = total === 0 || state.busy;
+  btnS2FinetuneLab.disabled = total === 0 || state.busy;
+}
+
+btnS2SaveFeedback.addEventListener("click", async () => {
+  const b64 = state.lastResult?.normalized_2d_b64;
+  const latex = latexEditInput.value.trim();
+  if (!b64 || !latex) {
+    showToast("Recognize an expression and verify the LaTeX label first.");
+    return;
+  }
+  btnS2SaveFeedback.disabled = true;
+  try {
+    const res = await fetch("/api/stage2-feedback", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ normalized_2d_b64: b64, latex }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Failed to save 2D sample.");
+    updateS2SavedCount(data.user_stage2_total || 0);
+    showToast(`Saved 2D sample (${data.canonical_latex})!`);
+    await loadModelInfo();
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    btnS2SaveFeedback.disabled = !state.lastResult?.normalized_2d_b64;
+  }
+});
+
+async function runStage2Finetune() {
+  if (state.busy) return;
+  state.busy = true;
+  btnS2Finetune.disabled = true;
+  btnS2FinetuneLab.disabled = true;
+  showToast("Fine-tuning Stage 2 Transformer on your 2D handwriting…", 6500);
+
+  try {
+    const res = await fetch("/api/stage2-finetune", { method: "POST" });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Stage 2 fine-tuning failed.");
+
+    const s = data.stats;
+    const msg =
+      `Fine-tuned Stage 2 in ${s.seconds}s on ${s.user_samples} saved 2D expressions! ` +
+      `Your exact match: ${(s.user_exact_before * 100).toFixed(0)}% → ${(s.user_exact_after * 100).toFixed(0)}% · ` +
+      `Val token acc: ${(s.val_tok_acc_after * 100).toFixed(2)}%`;
+
+    const s2Report = document.getElementById("s2-finetune-report");
+    s2Report.className = "notice-strip is-success";
+    s2Report.textContent = msg;
+    s2Report.hidden = false;
+
+    showToast(msg, 5500);
+    await loadModelInfo();
+    if (state.strokes.length > 0 || state.uploadedFile) {
+      await runRecognition();
+    }
+  } catch (err) {
+    showToast(err.message, 4500);
+  } finally {
+    state.busy = false;
+    updateS2SavedCount(state.s2SavedCount);
+  }
+}
+
+btnS2Finetune.addEventListener("click", runStage2Finetune);
+btnS2FinetuneLab.addEventListener("click", runStage2Finetune);
+
 // ---------------------------------------------------------------------------
 // Model Info & Lab View (Stage 2 + Stage 1.8)
 // ---------------------------------------------------------------------------
@@ -932,6 +1013,7 @@ async function loadModelInfo(initialBoot = false) {
     state.stage2Loaded = Boolean(info.stage2?.loaded);
     state.classes = info.classes || [];
     updateSavedCount(info.user_sample_total || 0);
+    updateS2SavedCount(info.stage2?.user_stage2_total || 0);
 
     if (initialBoot && !state.stage2Loaded && state.stage1Loaded) {
       setEngine("stage1", false);
@@ -962,8 +1044,12 @@ async function loadModelInfo(initialBoot = false) {
     document.getElementById("s2-spec-tok").textContent = m2.test_token_acc
       ? `${(m2.test_token_acc * 100).toFixed(2)}%`
       : "—";
+    const visToks = m2.visual_tokens || 576;
+    const gridW = m2.grid_width || (visToks / 12);
+    document.getElementById("s2-spec-input").textContent = `1×96×384 → ${visToks} tokens (12×${gridW})`;
     document.getElementById("s2-spec-device").textContent = m2.device || s2.device || "—";
     document.getElementById("s2-spec-beam").textContent = m2.beam_width ? `Beam Width = ${m2.beam_width}` : "Beam Width = 4";
+    document.getElementById("s2-spec-finetunes").textContent = String(s2.finetuned_runs ?? m2.finetuned_runs ?? 0);
 
     const catBars = document.getElementById("stage2-cat-bars");
     catBars.innerHTML = "";

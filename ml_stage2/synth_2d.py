@@ -55,7 +55,7 @@ STAGE2_HASYV2_MAP: dict[str, str] = {
     "z": "z",
 }
 
-SYNTH_SUPPORTED = {"7", "+", "-", r"\times", r"\cdot", r"\div", "=", "(", ")", ".", "x", "y", "z", "a", "b", "c", r"\pi"}
+SYNTH_SUPPORTED = {"2", "7", "+", "-", r"\times", r"\cdot", r"\div", "=", "(", ")", ".", "x", "y", "z", "a", "b", "c", r"\pi"}
 CATEGORIES = ("arithmetic", "linear_eq", "polynomial_power", "fraction", "sqrt", "combined_2d")
 
 
@@ -258,6 +258,28 @@ def _synth_tight_glyph(tok: str, rng: np.random.Generator) -> np.ndarray:
         )
         canvas = _apply_mild_jitter(canvas, rng, 9.0)
 
+    elif tok == "2":
+        # Cursive looped-bottom '2' (rounded top arch -> down-left -> small bottom loop -> right base)
+        hw = rng.uniform(13, 19)
+        hh = rng.uniform(20, 27)
+        top_y = c - hh * 0.85
+        bot_y = c + hh * 0.90
+        pts = np.array([
+            [c - hw * 0.65, top_y + hh * 0.30],
+            [c - hw * 0.25, top_y - hh * 0.10],
+            [c + hw * 0.55, top_y + hh * 0.05],
+            [c + hw * 0.70, top_y + hh * 0.55],
+            [c + hw * 0.15, c + hh * 0.15],
+            [c - hw * 0.72, bot_y - hh * 0.15],
+            [c - hw * 0.78, bot_y - hh * 0.45],
+            [c - hw * 0.35, bot_y - hh * 0.48],
+            [c - hw * 0.18, bot_y - hh * 0.12],
+            [c + hw * 0.25, bot_y + hh * 0.02],
+            [c + hw * 0.88, bot_y - hh * 0.05],
+        ], dtype=np.float32)
+        _draw_polyline_jitter(canvas, pts, rng, thickness)
+        canvas = _apply_mild_jitter(canvas, rng, 11.0)
+
     elif tok == "7":
         # European crossed 7 (top bar + slanted stem + middle horizontal crossbar)
         hw = rng.uniform(14, 21)
@@ -317,12 +339,13 @@ class GlyphBank:
 
     def sample(self, tok: str, split: str, rng: np.random.Generator) -> np.ndarray:
         pool = self.pools[split]
-        # Digits: mix real MNIST + real HASYv2 (+ crossed synthetic 7)
+        # Digits: mix real MNIST + real HASYv2 (+ cursive looped 2 / crossed 7)
         if tok.isdigit():
             mnist_list = pool.get(f"mnist_{tok}", [])
             hasy_list = pool.get(f"hasy_{tok}", [])
             synth_list = pool.get(f"synth_{tok}", [])
-            if synth_list and rng.random() < 0.22:
+            synth_prob = 0.16 if tok == "2" else 0.22
+            if synth_list and rng.random() < synth_prob:
                 return synth_list[int(rng.integers(0, len(synth_list)))]
             if hasy_list and rng.random() < 0.08:
                 return hasy_list[int(rng.integers(0, len(hasy_list)))]
@@ -521,8 +544,10 @@ def _concat_boxes(
     for i in range(1, len(boxes)):
         prev_tok = boxes[i - 1].tokens[-1]
         cur_tok = boxes[i].tokens[0]
-        # 15% of horizontal transitions intentionally touch or lightly overlap!
-        if rng.random() < 0.15 and cur_tok not in ("=", r"\cdot") and prev_tok not in ("=", r"\cdot"):
+        # Tight touching monomials (e.g. x^{2}y^{2}) plus 15% general touching handwriting
+        if prev_tok == "}" and cur_tok in ("x", "y", "z", "a", "b") and rng.random() < 0.40:
+            gap = float(rng.uniform(-2.5, 2.0) * scale)
+        elif rng.random() < 0.15 and cur_tok not in ("=", r"\cdot") and prev_tok not in ("=", r"\cdot"):
             gap = float(rng.uniform(-3.0, 0.8) * scale)
         else:
             gap = float(rng.uniform(2.5, 9.0) * scale)
