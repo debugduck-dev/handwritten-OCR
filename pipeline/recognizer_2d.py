@@ -17,6 +17,7 @@ from ml_stage2.model import Math2DTransformer
 from ml_stage2.preprocess_2d import IMG_H, IMG_W, image_2d_to_tensor, normalize_2d_expression
 from ml_stage2.train import STAGE2_CKPT_PATH, STAGE2_FINETUNED_CKPT_PATH
 from ml_stage2.vocab import VOCAB, decode_ids, tokens_to_latex
+from pipeline.checkpoints import check_not_lfs_pointer
 from pipeline.safe_solve import solve_latex_safe as solve_latex
 from pipeline.segmenter import _estimate_line_slope, _filter_distant_stray_clusters, extract_ink_image
 
@@ -167,6 +168,7 @@ class MathRecognizer2D:
     def _load(self, path: Path) -> Math2DTransformer | None:
         if not path.exists():
             return None
+        check_not_lfs_pointer(path)
         ckpt = torch.load(path, map_location=self.device, weights_only=True)
         model = Math2DTransformer(
             vocab_size=len(ckpt.get("vocab", VOCAB)),

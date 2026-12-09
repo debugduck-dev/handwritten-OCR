@@ -17,6 +17,7 @@ from ml.finetune_state import file_stamp, read_finetune_state, select_checkpoint
 from ml.model import MathSymbolCNN
 from ml.preprocess import IMG_SIZE, image_to_tensor
 from ml.train import FINETUNED_MODEL_PATH, MODEL_PATH
+from pipeline.checkpoints import check_not_lfs_pointer
 from pipeline.safe_solve import solve_symbol_sequence_safe as solve_symbol_sequence
 from pipeline.segmenter import SegmentedSymbol, segment_expression
 from pipeline.solver import TokenSpec, beam_decode_line, detect_superscripts
@@ -80,6 +81,7 @@ class MathRecognizer:
     def _load(self, path: Path) -> bool:
         if not path.exists():
             return False
+        check_not_lfs_pointer(path)
         ckpt = torch.load(path, map_location=self.device, weights_only=True)
         ckpt_classes = ckpt.get("classes")
         if ckpt_classes is not None and len(ckpt_classes) != NUM_CLASSES:

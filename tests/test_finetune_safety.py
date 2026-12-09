@@ -244,3 +244,15 @@ def test_base_checkpoints_are_never_finetune_targets() -> None:
     assert STAGE2_FINETUNED_CKPT_PATH != STAGE2_CKPT_PATH
     assert FINETUNED_MODEL_PATH.name.endswith(".finetuned.pt")
     assert STAGE2_FINETUNED_CKPT_PATH.name.endswith(".finetuned.pt")
+
+
+def test_lfs_pointer_file_gives_a_clear_error_not_a_crash(tmp_path, monkeypatch) -> None:
+    import pipeline.recognizer_2d as r2d
+    from pipeline.checkpoints import is_lfs_pointer
+
+    stub = tmp_path / "math_2d_transformer.pt"
+    stub.write_text("version https://git-lfs.github.com/spec/v1\noid sha256:abc\nsize 16000000\n")
+    assert is_lfs_pointer(stub) and not is_lfs_pointer(STAGE2_CKPT_PATH)
+    monkeypatch.setattr(r2d, "STAGE2_CKPT_PATH", stub)
+    rec = r2d.MathRecognizer2D()
+    assert not rec.loaded

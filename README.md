@@ -75,6 +75,8 @@ flowchart LR
 
 Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/). Pretrained checkpoints are included, so no training is needed to run the app. An NVIDIA GPU is optional; recognition takes well under a second on a GPU and a few seconds on CPU.
 
+The model files are stored with [Git LFS](https://git-lfs.com/). Install it before cloning (`git lfs install`), or run `git lfs pull` inside a clone made without it; otherwise the app reports that the checkpoints are LFS pointers.
+
 **Windows (PowerShell)**
 ```powershell
 uv venv .venv
