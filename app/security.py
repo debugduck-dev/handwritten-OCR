@@ -78,7 +78,9 @@ MAX_SOLVE_TOKENS = 256
 MAX_IMAGE_SIDE = 65_535  # px; OpenCV refuses much wider images with an error instead of a clean failure
 
 # Request body limits, enforced before FastAPI parses anything (see BodySizeLimitMiddleware).
-_IMAGE_ROUTES = frozenset({"/api/recognize", "/api/recognize-2d", "/api/feedback", "/api/stage2-feedback"})
+_IMAGE_ROUTES = frozenset(
+    {"/api/recognize", "/api/recognize-2d", "/api/read-page", "/api/feedback", "/api/stage2-feedback"}
+)
 _SMALL_BODY_BYTES = 256 * 1024  # solve requests: 1000 chars of LaTeX or 256 tokens fit easily
 _MULTIPART_OVERHEAD_BYTES = 1024 * 1024
 

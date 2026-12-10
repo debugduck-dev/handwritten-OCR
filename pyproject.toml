@@ -25,6 +25,14 @@ dependencies = [
     "pyarrow>=15.0",  # reads the CROHME parquet files (ml_stage2/crohme_data.py)
 ]
 
+[project.optional-dependencies]
+# Page Reader (pipeline/page_reader.py): Qwen3.5-4B in 4-bit on an NVIDIA GPU.
+page = [
+    "transformers>=5.27,<6",
+    "accelerate>=1.16",
+    "bitsandbytes>=0.50",
+]
+
 [dependency-groups]
 dev = [
     "pytest>=8.0",
