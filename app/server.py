@@ -49,6 +49,7 @@ from ml_stage2.train import (
     STAGE2_PREDICTIONS_PATH,
 )
 from ml_stage2.vocab import encode_tokens, latex_to_tokens, tokens_to_latex
+from pipeline.page_reader import PageReader, PageReaderUnavailable
 from pipeline.recognizer import MathRecognizer
 from pipeline.recognizer_2d import MathRecognizer2D
 from pipeline.safe_solve import solve_latex_safe as solve_latex
@@ -76,6 +77,7 @@ async def _validation_error(request: Request, exc: RequestValidationError) -> JS
 
 recognizer = MathRecognizer()
 recognizer_2d = MathRecognizer2D()
+page_reader = PageReader()  # loads its model on the first page, not at startup
 _train_lock = threading.Lock()
 
 ALLOWED_ARTIFACTS: dict[str, Path] = {
@@ -296,6 +298,36 @@ async def recognize_2d(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except cv2.error as exc:
         raise HTTPException(status_code=400, detail="Could not process this image.") from exc
+
+
+# A page takes many seconds and most of the GPU: read one at a time, and let only a few wait.
+MAX_WAITING_PAGES = 3
+_page_limiter: RunVar[anyio.CapacityLimiter] = RunVar("inkmath_page_limiter")
+
+
+@app.get("/api/page-reader-info")
+def page_reader_info() -> dict:
+    problem = page_reader.problem()
+    return {"available": problem is None, "loaded": page_reader.loaded, "problem": problem}
+
+
+@app.post("/api/read-page")
+async def read_page(file: UploadFile = File(...)) -> dict:
+    """Read a photo of a whole page of working, one LaTeX entry per handwritten line. Nothing is saved."""
+    image_bytes = await read_upload_limited(file)
+    try:
+        limiter = _page_limiter.get()
+    except LookupError:
+        limiter = anyio.CapacityLimiter(1)
+        _page_limiter.set(limiter)
+    if limiter.statistics().tasks_waiting >= MAX_WAITING_PAGES:
+        raise HTTPException(status_code=503, detail="Too many pages are waiting. Try again in a minute.")
+    try:
+        return await anyio.to_thread.run_sync(page_reader.read, image_bytes, limiter=limiter)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except PageReaderUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
 @app.post("/api/solve-latex")

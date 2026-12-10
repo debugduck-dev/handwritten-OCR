@@ -1263,12 +1263,14 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
       b.setAttribute("aria-selected", String(active));
     });
     document.getElementById("view-scratchpad").hidden = target !== "scratchpad";
+    document.getElementById("view-page").hidden = target !== "page";
     document.getElementById("view-lab").hidden = target !== "lab";
     if (target === "scratchpad") resizeCanvases();
   });
 });
 
 window.addEventListener("keydown", (e) => {
+  if (document.getElementById("view-scratchpad").hidden) return; // these shortcuts belong to the drawing pad
   if (e.target.tagName === "SELECT" || e.target.tagName === "INPUT") return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
     e.preventDefault();

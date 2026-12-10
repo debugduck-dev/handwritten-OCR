@@ -2,7 +2,9 @@
 
 [![CI](https://github.com/debugduck-dev/handwritten-OCR/actions/workflows/ci.yml/badge.svg)](https://github.com/debugduck-dev/handwritten-OCR/actions/workflows/ci.yml)
 
-Draw or photograph a math expression and InkMath reads it as LaTeX and solves it. Everything is built from scratch in **PyTorch**: a **2D Vision-to-LaTeX Transformer** for whole expressions (fractions, roots, powers, integrals, trig) and a **20-class symbol CNN** for simple one-line equations. A **SymPy** solver and a **FastAPI** web studio (drawing pad, photo upload with crop, live **KaTeX** rendering) sit on top, and the models can be **fine-tuned on your own handwriting** from the browser.
+Draw or photograph a math expression and InkMath reads it as LaTeX and solves it. The drawing-pad models are built from scratch in **PyTorch**: a **2D Vision-to-LaTeX Transformer** for whole expressions (fractions, roots, powers, integrals, trig) and a **20-class symbol CNN** for simple one-line equations. A **SymPy** solver and a **FastAPI** web studio (drawing pad, photo upload with crop, live **KaTeX** rendering) sit on top, and the models can be **fine-tuned on your own handwriting** from the browser.
+
+The optional **Page Reader** tab reads a photo of a whole page of working, line by line, with the open model [Qwen3.5-4B](https://huggingface.co/Qwen/Qwen3.5-4B) (Apache-2.0) running on your own GPU. See [Page Reader](#page-reader-optional).
 
 ## Results at a glance
 
@@ -99,6 +101,21 @@ Then open **http://127.0.0.1:8000**.
 
 To reproduce the exact tested environment (Windows, Python 3.13, CUDA 12.8), install from `requirements-lock.txt` as described at the top of that file.
 
+## Page Reader (optional)
+
+Needs an NVIDIA GPU (tested on 8 GB; uses about 4.5 GB), the CUDA build of PyTorch from the Quickstart, and a one-time download of about 9 GB:
+
+```powershell
+uv pip install --python .venv\Scripts\python.exe -e ".[page]"
+.venv\Scripts\python.exe -m pipeline.page_reader --download
+```
+
+Start the server as usual and open the **Page Reader** tab. A page takes about 25 seconds on an RTX 5060 Laptop GPU; the first one also loads the model. Photos are read on the computer running the server, are not kept, and are never sent to another service.
+
+* **Accuracy (provisional):** 71.6% of 148 lines exactly right on 13 notebook pages from one person's collection. The pages were hand-picked and the answer key has not been double-checked. On the same pages the 2D Transformer got 0%; it was built for single expressions.
+* **"Check this"** marks lines where the model was unsure. On those pages it marked 52 of 149 output lines and caught 29 of the 45 wrong ones. The threshold was chosen on the same pages, so expect somewhat worse on new ones.
+* **Known problems:** it sometimes corrects a student's mistake instead of copying it, and is confident when it does; it can skip side working; it mixes up similar letters such as *x*, *a* and α.
+
 ## Configuration and running it for others
 
 By default the app is a private local studio: anyone who can reach it can save samples and fine-tune. Before exposing it beyond `127.0.0.1`, set these environment variables:
@@ -167,6 +184,8 @@ Retraining a model deletes its old `.finetuned.pt` file (and sidecar), because f
 ├── pipeline/
 │   ├── recognizer_2d.py  # 2D Transformer inference + photo cleanup/deskew
 │   ├── recognizer.py     # symbol CNN inference (calibration, TTA, beam search)
+│   ├── page_reader.py    # whole-page reading with Qwen3.5-4B (optional)
+│   ├── page_lines.py     # splits the page reader's answer into lines
 │   ├── segmenter.py      # ink extraction, clutter filtering, line clustering
 │   ├── latex_solver.py   # LaTeX → SymPy parser and solver
 │   ├── solver.py         # symbol-sequence solver (superscripts, × vs x)
@@ -182,7 +201,7 @@ Retraining a model deletes its old `.finetuned.pt` file (and sidecar), because f
 
 * **Real handwriting accuracy is low (18.8% exact match on CROHME).** Most training data is synthetic, so the model is much better on clean, regular glyphs than on natural handwriting. More real training data, stronger augmentation and a larger encoder are the planned next steps.
 * **Limited vocabulary:** 42 tokens. No Greek letters besides π, no matrices, limits, sums or multi-letter variables.
-* **One expression at a time** (plus simple multi-line derivations); no full-page documents.
+* **One expression at a time** on the Scratchpad (plus simple multi-line derivations). For whole pages use the Page Reader.
 * The fine-tune tolerances (0.2 / 0.5 points) are fixed constants in `ml_stage2/finetune_2d.py` and `ml/finetune.py`.
 * The rate limiter is in-memory and per process.
 

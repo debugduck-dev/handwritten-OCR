@@ -9,7 +9,7 @@
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
-  <link rel="stylesheet" href="/static/styles.css?v=5" />
+  <link rel="stylesheet" href="/static/styles.css?v=6" />
 </head>
 <body>
   <header class="topbar">
@@ -30,6 +30,9 @@
       <nav class="mode-tabs" role="tablist" aria-label="Workspace views">
         <button id="tab-scratchpad" class="tab-btn active" role="tab" aria-selected="true" data-view="scratchpad">
           Scratchpad
+        </button>
+        <button id="tab-page" class="tab-btn" role="tab" aria-selected="false" data-view="page">
+          Page Reader
         </button>
         <button id="tab-lab" class="tab-btn" role="tab" aria-selected="false" data-view="lab">
           Model Lab
@@ -191,6 +194,33 @@
       </section>
     </section>
 
+    <!-- ==================== PAGE READER VIEW ==================== -->
+    <section id="view-page" class="view" aria-labelledby="tab-page" hidden>
+      <div class="lab-header">
+        <div>
+          <h1>Read a page of working</h1>
+          <p class="section-desc">Upload a photo of handwritten maths and check it line by line. The photo is read on the computer running InkMath and is not saved.</p>
+        </div>
+        <input id="page-input" type="file" accept="image/png,image/jpeg,image/webp,image/bmp" hidden />
+        <button id="btn-page-upload" type="button" class="btn btn-primary" disabled>Choose photo</button>
+      </div>
+      <div id="page-status" class="notice-strip" role="status" hidden></div>
+      <div id="page-result" class="page-layout" hidden>
+        <div class="page-photo"><img id="page-photo-img" alt="The uploaded page" /></div>
+        <div>
+          <div class="page-lines-head">
+            <span id="page-summary" class="field-label"></span>
+            <button id="btn-page-copy" type="button" class="btn btn-subtle btn-sm" hidden>Copy all LaTeX</button>
+          </div>
+          <ol id="page-lines" class="page-lines"></ol>
+          <details id="page-words" class="page-words" hidden>
+            <summary></summary>
+            <ul></ul>
+          </details>
+        </div>
+      </div>
+    </section>
+
     <!-- ==================== MODEL LAB VIEW ==================== -->
     <section id="view-lab" class="view" aria-labelledby="tab-lab" hidden>
       <div class="lab-header">
@@ -327,6 +357,7 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-  <script src="/static/app.js?v=5"></script>
+  <script src="/static/app.js?v=6"></script>
+  <script src="/static/page.js?v=1"></script>
 </body>
 </html>
