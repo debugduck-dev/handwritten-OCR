@@ -142,4 +142,5 @@
     }
   });
   el("tab-page").addEventListener("click", checkAvailable);
+  checkAvailable();
 })();

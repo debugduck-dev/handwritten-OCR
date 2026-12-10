@@ -26,12 +26,14 @@ REVISION = "851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a"  # the version that was te
 MODEL_FILES = ["*.json", "*.safetensors", "*.jinja", "*.txt"]
 MAX_SIDE = 1600  # px
 MAX_NEW_TOKENS = 1500
-# On 13 test pages this marked 52 of 149 lines and caught 29 of the 45 wrong ones. It does not catch
+# On 13 test pages this marked 57 of 158 lines and caught 33 of the 53 wrong ones. It does not catch
 # mistakes the model silently corrects: it is confident about those.
 UNSURE_BELOW = 0.7
 PROMPT = (
     "Transcribe the handwritten maths on this page as LaTeX, exactly as written, one output line per "
-    "handwritten line. Do not correct, simplify or solve it. Output only the LaTeX lines."
+    "handwritten line. Do not correct, simplify or solve it. The working may contain mistakes or be unfinished: "
+    "copy wrong steps as they are, and leave out anything that is not on the paper, such as a missing bracket or a "
+    "missing limit. Output only the LaTeX lines."
 )
 
 

@@ -1257,6 +1257,7 @@ async function loadModelInfo(initialBoot = false) {
 document.querySelectorAll(".tab-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
     const target = btn.dataset.view;
+    document.body.dataset.view = target;
     document.querySelectorAll(".tab-btn").forEach((b) => {
       const active = b === btn;
       b.classList.toggle("active", active);

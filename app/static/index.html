@@ -3,15 +3,15 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>InkMath — Stage 3 Calculus, Trig &amp; 2D LaTeX Studio</title>
+  <title>InkMath</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
-  <link rel="stylesheet" href="/static/styles.css?v=6" />
+  <link rel="stylesheet" href="/static/styles.css?v=7" />
 </head>
-<body>
+<body data-view="page">
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand">
@@ -28,11 +28,11 @@
       </div>
 
       <nav class="mode-tabs" role="tablist" aria-label="Workspace views">
-        <button id="tab-scratchpad" class="tab-btn active" role="tab" aria-selected="true" data-view="scratchpad">
-          Scratchpad
-        </button>
-        <button id="tab-page" class="tab-btn" role="tab" aria-selected="false" data-view="page">
+        <button id="tab-page" class="tab-btn active" role="tab" aria-selected="true" data-view="page">
           Page Reader
+        </button>
+        <button id="tab-scratchpad" class="tab-btn" role="tab" aria-selected="false" data-view="scratchpad">
+          Scratchpad (old model)
         </button>
         <button id="tab-lab" class="tab-btn" role="tab" aria-selected="false" data-view="lab">
           Model Lab
@@ -48,7 +48,7 @@
 
   <main class="shell">
     <!-- ==================== SCRATCHPAD VIEW ==================== -->
-    <section id="view-scratchpad" class="view active" aria-labelledby="tab-scratchpad">
+    <section id="view-scratchpad" class="view" aria-labelledby="tab-scratchpad" hidden>
       <div class="pad-toolbar">
         <div class="tool-group">
           <div class="engine-switch" role="group" aria-label="Recognition engine">
@@ -195,7 +195,7 @@
     </section>
 
     <!-- ==================== PAGE READER VIEW ==================== -->
-    <section id="view-page" class="view" aria-labelledby="tab-page" hidden>
+    <section id="view-page" class="view active" aria-labelledby="tab-page">
       <div class="lab-header">
         <div>
           <h1>Read a page of working</h1>
@@ -357,7 +357,7 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-  <script src="/static/app.js?v=6"></script>
-  <script src="/static/page.js?v=1"></script>
+  <script src="/static/app.js?v=7"></script>
+  <script src="/static/page.js?v=2"></script>
 </body>
 </html>

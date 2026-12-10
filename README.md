@@ -113,8 +113,8 @@ uv pip install --python .venv\Scripts\python.exe -e ".[page]"
 Start the server as usual and open the **Page Reader** tab. A page takes about 25 seconds on an RTX 5060 Laptop GPU; the first one also loads the model. Photos are read on the computer running the server, are not kept, and are never sent to another service.
 
 * **Accuracy (provisional):** 71.6% of 148 lines exactly right on 13 notebook pages from one person's collection. The pages were hand-picked and the answer key has not been double-checked. On the same pages the 2D Transformer got 0%; it was built for single expressions.
-* **"Check this"** marks lines where the model was unsure. On those pages it marked 52 of 149 output lines and caught 29 of the 45 wrong ones. The threshold was chosen on the same pages, so expect somewhat worse on new ones.
-* **Known problems:** it sometimes corrects a student's mistake instead of copying it, and is confident when it does; it can skip side working; it mixes up similar letters such as *x*, *a* and α.
+* **"Check this"** marks lines where the model was unsure. On those pages it marked 57 of 158 output lines and caught 33 of the 53 wrong ones. The threshold was chosen on the same pages, so expect somewhat worse on new ones.
+* **Known problems:** it sometimes corrects a student's mistake or fills in something missing (for example the second limit of an integral), and can be confident when it does; it can skip side working; it mixes up similar letters such as *x*, *a* and α.
 
 ## Configuration and running it for others
 

@@ -1092,6 +1092,13 @@ h3 {
 }
 
 /* ==================== PAGE READER ==================== */
+/* The top bar's model name and score belong to the older models, not to the page reader. */
+body[data-view="page"] .status-cluster,
+body[data-view="page"] .brand-sep,
+body[data-view="page"] .brand-stage {
+  visibility: hidden;
+}
+
 .page-layout {
   margin-top: 16px;
   display: grid;
@@ -1191,6 +1198,10 @@ h3 {
 @media (max-width: 720px) {
   .page-layout {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  body[data-view="page"] .status-cluster {
+    display: none;
   }
 
   .page-photo {
